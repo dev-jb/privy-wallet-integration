@@ -1,46 +1,149 @@
-# Getting Started with Create React App
+# Privy Authentication Demo
 
-This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+A modern React application demonstrating wallet authentication using Privy with MetaMask and email login support.
 
-## Available Scripts
+## Features
 
-In the project directory, you can run:
+- 🔐 **MetaMask Integration** - Connect with MetaMask wallet
+- 📧 **Email Authentication** - Sign in with email (creates embedded wallet)
+- 🚀 **Hyperliquid Support** - Native HYPE token transfers on Hyperliquid network
+- 🎨 **Modern UI** - Beautiful, responsive design
+- ⚡ **TypeScript** - Full type safety
+- 🔗 **Wallet Management** - View connected wallets and addresses
 
-### `npm start`
+## Quick Start
 
-Runs the app in the development mode.\
-Open [http://localhost:3000](http://localhost:3000) to view it in the browser.
+### 1. Get Privy App ID
 
-The page will reload if you make edits.\
-You will also see any lint errors in the console.
+1. Visit [Privy Dashboard](https://dashboard.privy.io/)
+2. Create a new app or use an existing one
+3. Copy your App ID
 
-### `npm test`
+### 2. Environment Setup
 
-Launches the test runner in the interactive watch mode.\
-See the section about [running tests](https://facebook.github.io/create-react-app/docs/running-tests) for more information.
+```bash
+# Copy the example environment file
+cp env.example .env
 
-### `npm run build`
+# Edit .env and add your Privy App ID
+REACT_APP_PRIVY_APP_ID=your-privy-app-id-here
+```
 
-Builds the app for production to the `build` folder.\
-It correctly bundles React in production mode and optimizes the build for the best performance.
+### 3. Install Dependencies
 
-The build is minified and the filenames include the hashes.\
-Your app is ready to be deployed!
+```bash
+npm install
+```
 
-See the section about [deployment](https://facebook.github.io/create-react-app/docs/deployment) for more information.
+### 4. Start Development Server
 
-### `npm run eject`
+```bash
+npm start
+```
 
-**Note: this is a one-way operation. Once you `eject`, you can’t go back!**
+The app will open at `http://localhost:3000`
 
-If you aren’t satisfied with the build tool and configuration choices, you can `eject` at any time. This command will remove the single build dependency from your project.
+## Configuration
 
-Instead, it will copy all the configuration files and the transitive dependencies (webpack, Babel, ESLint, etc) right into your project so you have full control over them. All of the commands except `eject` will still work, but they will point to the copied scripts so you can tweak them. At this point you’re on your own.
+### Privy App Settings
 
-You don’t have to ever use `eject`. The curated feature set is suitable for small and middle deployments, and you shouldn’t feel obligated to use this feature. However we understand that this tool wouldn’t be useful if you couldn’t customize it when you are ready for it.
+In your Privy dashboard, make sure to configure:
+
+1. **Login Methods**: Enable "Email" and "Wallet"
+2. **Wallet Connections**: Enable "MetaMask"
+3. **Embedded Wallets**: Enable for users without wallets
+4. **Appearance**: Customize theme and branding
+
+### Supported Networks
+
+The app is configured to work with:
+
+- **Hyperliquid Testnet (Chain ID: 998)** - Default for development
+- Hyperliquid Mainnet (Chain ID: 999)
+
+### Getting Testnet Tokens
+
+For testing, you can get free HYPE testnet tokens from the Hyperliquid testnet faucet.
+
+## Project Structure
+
+```
+src/
+├── components/
+│   ├── AuthApp.tsx          # Main auth wrapper
+│   ├── LoginComponent.tsx   # Login UI with MetaMask & email
+│   └── Dashboard.tsx        # User dashboard
+├── App.tsx                  # App with PrivyProvider setup
+└── App.css                  # Modern styling
+```
+
+## Key Components
+
+### PrivyProvider
+
+Wraps the entire app with Privy authentication context and Wagmi configuration.
+
+### LoginComponent
+
+- MetaMask wallet connection
+- Email authentication with embedded wallet creation
+- Modern, responsive UI
+
+### Dashboard
+
+- User information display
+- Connected wallet management
+- Quick action buttons
+
+## Customization
+
+### Styling
+
+Edit `src/App.css` to customize the appearance. The design uses:
+
+- CSS Grid for layouts
+- CSS Custom Properties for theming
+- Smooth animations and transitions
+
+### Privy Configuration
+
+Modify the `PrivyProvider` config in `src/App.tsx`:
+
+- Appearance settings
+- Login methods
+- Wallet connections
+- Embedded wallet behavior
+
+## Troubleshooting
+
+### Common Issues
+
+1. **"App ID not found" error**
+
+   - Make sure your `.env` file has the correct `REACT_APP_PRIVY_APP_ID`
+   - Verify the App ID in your Privy dashboard
+
+2. **MetaMask not connecting**
+
+   - Ensure MetaMask is installed and unlocked
+   - Check that the correct network is selected
+
+3. **Email login not working**
+   - Verify email login is enabled in your Privy dashboard
+   - Check browser console for error messages
+
+### Development Tips
+
+- Use browser dev tools to inspect Privy's authentication state
+- Check the Network tab for API calls to Privy
+- Enable debug mode in Privy dashboard for detailed logs
 
 ## Learn More
 
-You can learn more in the [Create React App documentation](https://facebook.github.io/create-react-app/docs/getting-started).
+- [Privy Documentation](https://docs.privy.io/)
+- [Privy React SDK](https://docs.privy.io/guide/react)
+- [Wagmi Documentation](https://wagmi.sh/)
 
-To learn React, check out the [React documentation](https://reactjs.org/).
+## License
+
+MIT
