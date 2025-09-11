@@ -4,6 +4,7 @@ import { WagmiProvider } from '@privy-io/wagmi';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createConfig, http } from 'wagmi';
 import { defineChain } from 'viem';
+import { sepolia } from 'viem/chains';
 import { AuthApp } from './components/AuthApp';
 import './App.css';
 
@@ -64,9 +65,10 @@ const hyperliquidTestnet = defineChain({
 });
 
 const config = createConfig({
-  chains: [hyperliquidTestnet, hyperliquidMainnet], // Testnet first as default
+  chains: [hyperliquidTestnet, sepolia, hyperliquidMainnet], // Testnets first
   transports: {
     [hyperliquidTestnet.id]: http(),
+    [sepolia.id]: http(),
     [hyperliquidMainnet.id]: http(),
   },
   // Force the default chain to be Hyperliquid testnet
@@ -99,7 +101,7 @@ function App() {
         // Set default chain to Hyperliquid Testnet
         defaultChain: hyperliquidTestnet,
         // Configure supported chains
-        supportedChains: [hyperliquidTestnet, hyperliquidMainnet],
+        supportedChains: [hyperliquidTestnet, sepolia, hyperliquidMainnet],
       }}
     >
       <QueryClientProvider client={queryClient}>

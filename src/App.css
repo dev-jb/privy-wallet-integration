@@ -261,6 +261,13 @@ body {
   padding: 8px 16px;
   border-radius: 8px;
   border: 1px solid #e9ecef;
+  flex-wrap: wrap;
+}
+
+.network-buttons {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .network-label {
@@ -286,6 +293,11 @@ body {
   color: #212529;
 }
 
+.network-name.sepolia {
+  background: #007bff;
+  color: white;
+}
+
 .switch-network-button {
   background: #007bff;
   color: white;
@@ -307,6 +319,22 @@ body {
   background: #6c757d;
   cursor: not-allowed;
   transform: none;
+}
+
+.switch-network-button.hyperliquid {
+  background: #28a745;
+}
+
+.switch-network-button.hyperliquid:hover:not(:disabled) {
+  background: #218838;
+}
+
+.switch-network-button.sepolia {
+  background: #007bff;
+}
+
+.switch-network-button.sepolia:hover:not(:disabled) {
+  background: #0056b3;
 }
 
 .switching-indicator {
@@ -797,6 +825,245 @@ body {
   margin-right: 8px;
 }
 
+/* Network Support Info */
+.network-support-info {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid #e0e6ff;
+}
+
+.network-support-info h3 {
+  margin: 0 0 16px 0;
+  color: #333;
+  font-size: 16px;
+}
+
+.network-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.network-card {
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid #e0e0e0;
+  background: #f8f9fa;
+  transition: all 0.2s ease;
+}
+
+.network-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+}
+
+.network-card.hyperliquid {
+  border-color: #28a745;
+  background: linear-gradient(135deg, #e8f5e8 0%, #f0f8f0 100%);
+}
+
+.network-card.sepolia {
+  border-color: #007bff;
+  background: linear-gradient(135deg, #e6f3ff 0%, #f0f8ff 100%);
+}
+
+.network-card h4 {
+  margin: 0 0 8px 0;
+  color: #333;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.network-card p {
+  margin: 4px 0;
+  color: #666;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* Paymaster Status */
+.paymaster-status {
+  margin: 20px 0;
+  padding: 16px;
+  background: #f8f9ff;
+  border-radius: 12px;
+  border: 1px solid #e0e6ff;
+}
+
+.paymaster-status h3 {
+  margin: 0 0 16px 0;
+  color: #333;
+  font-size: 16px;
+}
+
+.paymaster-info {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.paymaster-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  background: white;
+  border-radius: 8px;
+  border: 1px solid #e0e0e0;
+}
+
+.paymaster-item .network-name {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.paymaster-item .status {
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.paymaster-item .status.enabled {
+  color: #28a745;
+}
+
+.paymaster-item .status.disabled {
+  color: #dc3545;
+}
+
+.paymaster-setup {
+  background: #fff3cd;
+  border: 1px solid #ffeaa7;
+  border-radius: 8px;
+  padding: 12px;
+  margin-top: 12px;
+}
+
+.paymaster-setup p {
+  margin: 0 0 8px 0;
+  color: #856404;
+  font-size: 14px;
+}
+
+.paymaster-setup ol {
+  margin: 0;
+  padding-left: 20px;
+  color: #856404;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.paymaster-setup code {
+  background: #f8f9fa;
+  padding: 2px 4px;
+  border-radius: 4px;
+  font-family: 'Monaco', 'Menlo', monospace;
+  font-size: 12px;
+}
+
+/* Current Network Paymaster Debug */
+.current-network-paymaster {
+  margin-top: 16px;
+  padding: 12px;
+  background: #e8f4fd;
+  border-radius: 8px;
+  border: 1px solid #b3d9ff;
+}
+
+.current-network-paymaster h4 {
+  margin: 0 0 12px 0;
+  color: #0066cc;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.paymaster-debug {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.paymaster-debug p {
+  margin: 4px 0;
+  color: #333;
+}
+
+.paymaster-debug strong {
+  color: #0066cc;
+}
+
+/* Paymaster Troubleshooting */
+.paymaster-troubleshooting {
+  margin-top: 20px;
+  padding: 16px;
+  background: #fff3cd;
+  border-radius: 8px;
+  border: 1px solid #ffeaa7;
+}
+
+.paymaster-troubleshooting h4 {
+  margin: 0 0 12px 0;
+  color: #856404;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.troubleshooting-steps {
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.troubleshooting-steps p {
+  margin: 0 0 8px 0;
+  color: #856404;
+  font-weight: 600;
+}
+
+.troubleshooting-steps ol {
+  margin: 0 0 12px 0;
+  padding-left: 20px;
+  color: #856404;
+}
+
+.troubleshooting-steps li {
+  margin-bottom: 4px;
+}
+
+.troubleshooting-steps code {
+  background: #f8f9fa;
+  padding: 2px 4px;
+  border-radius: 4px;
+  font-family: 'Monaco', 'Menlo', monospace;
+  font-size: 11px;
+}
+
+.debug-info {
+  background: #f8f9fa;
+  padding: 8px 12px;
+  border-radius: 6px;
+  border: 1px solid #e9ecef;
+  margin-top: 12px;
+}
+
+.debug-info p {
+  margin: 0 0 6px 0;
+  color: #495057;
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.debug-info ul {
+  margin: 0;
+  padding-left: 16px;
+  color: #6c757d;
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.debug-info li {
+  margin-bottom: 2px;
+}
+
 /* Wallet Selector Styles */
 .wallet-info-small {
   font-size: 12px;
@@ -804,6 +1071,20 @@ body {
   margin-top: 4px;
   font-family: 'Monaco', 'Menlo', monospace;
   word-break: break-all;
+  line-height: 1.4;
+}
+
+.wallet-type-indicator {
+  font-size: 11px;
+  color: #888;
+  font-style: italic;
+}
+
+.wallet-restore-indicator {
+  font-size: 10px;
+  color: #4caf50;
+  font-style: italic;
+  font-weight: bold;
 }
 
 select.modal-input {
@@ -852,4 +1133,47 @@ select.modal-input:focus {
 
 .faucet-link:hover {
   text-decoration: underline;
+}
+
+/* Paymaster Status Messages */
+.paymaster-success {
+  background: #d4edda;
+  border: 1px solid #c3e6cb;
+  border-radius: 6px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+
+.paymaster-success p {
+  margin: 4px 0;
+  color: #155724;
+  font-size: 13px;
+}
+
+.paymaster-warning {
+  background: #fff3cd;
+  border: 1px solid #ffeaa7;
+  border-radius: 6px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+
+.paymaster-warning p {
+  margin: 4px 0;
+  color: #856404;
+  font-size: 13px;
+}
+
+.paymaster-error {
+  background: #f8d7da;
+  border: 1px solid #f5c6cb;
+  border-radius: 6px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+
+.paymaster-error p {
+  margin: 4px 0;
+  color: #721c24;
+  font-size: 13px;
 }
