@@ -4,6 +4,8 @@ import { useWallets } from '@privy-io/react-auth';
 import { useSendTransaction } from '@privy-io/react-auth';
 import { useCreateWallet } from '@privy-io/react-auth';
 import { useSwitchChain, useChainId, useAccount, useBalance } from 'wagmi';
+import { useEIP712Signing } from '../hooks/useEIP712Signing';
+import { backendApi } from '../services/backendApi';
 
 export function Dashboard() {
   const { user, logout } = usePrivy();
@@ -13,6 +15,8 @@ export function Dashboard() {
   const { switchChain } = useSwitchChain();
   const chainId = useChainId();
   const { connector } = useAccount();
+  const { createProxyWithSignature, transferERC20WithSignature } =
+    useEIP712Signing();
 
   // State for send token modal
   const [showSendModal, setShowSendModal] = useState(false);
@@ -27,7 +31,39 @@ export function Dashboard() {
   const [isCreatingWallet, setIsCreatingWallet] = useState(false);
   const [walletCreationError, setWalletCreationError] = useState('');
 
-  const formatAddress = (address: string) => {
+  // State for proxy wallet management
+  const [proxyAddress, setProxyAddress] = useState('');
+  const [isCreatingProxy, setIsCreatingProxy] = useState(false);
+  const [proxyCreationError, setProxyCreationError] = useState('');
+  const [proxyInfo, setProxyInfo] = useState<any>(null);
+
+  // State for ERC20 transfer modal
+  const [showERC20Modal, setShowERC20Modal] = useState(false);
+  const [tokenAddress, setTokenAddress] = useState('');
+  const [erc20Recipient, setErc20Recipient] = useState('');
+  const [erc20Amount, setErc20Amount] = useState('');
+  const [isTransferringERC20, setIsTransferringERC20] = useState(false);
+  const [erc20TxHash, setErc20TxHash] = useState('');
+
+  // Function to refresh proxy info
+  const refreshProxyInfo = async (address: string) => {
+    try {
+      const info = await backendApi.getProxyInfo(address);
+      if (info.success && info.data) {
+        setProxyInfo({
+          address: info.data.address,
+          owner: info.data.owners?.[0] || '',
+          isDeployed: info.data.deployed || false,
+          balance: info.data.balance || '0',
+        });
+      }
+    } catch (error) {
+      console.error('Failed to refresh proxy info:', error);
+    }
+  };
+
+  const formatAddress = (address: string | undefined) => {
+    if (!address) return 'N/A';
     return `${address.slice(0, 6)}...${address.slice(-4)}`;
   };
 
@@ -273,6 +309,137 @@ export function Dashboard() {
     }
   };
 
+  // Function to create a proxy wallet using EIP-712 signing
+  const handleCreateProxyWallet = async () => {
+    if (!wallets[selectedWalletIndex]) {
+      alert('Please select a wallet first');
+      return;
+    }
+
+    setIsCreatingProxy(true);
+    setProxyCreationError('');
+
+    try {
+      const selectedWallet = wallets[selectedWalletIndex];
+      console.log('Creating proxy wallet for:', selectedWallet.address);
+
+      // For now, we'll use a placeholder verifying contract address
+      // In a real implementation, this would be the actual SafeProxyFactory address
+      const verifyingContract = '0x0000000000000000000000000000000000000000';
+
+      const result = await createProxyWithSignature(
+        selectedWallet.address,
+        verifyingContract
+      );
+
+      if (result.success) {
+        setProxyAddress(result.proxyAddress);
+        alert(
+          `Proxy wallet created successfully! Address: ${result.proxyAddress}`
+        );
+
+        // Fetch proxy info
+        try {
+          const info = await backendApi.getProxyInfo(result.proxyAddress);
+          if (info.success && info.data) {
+            // Map backend response to frontend structure
+            setProxyInfo({
+              address: info.data.address,
+              owner: info.data.owners?.[0] || selectedWallet.address,
+              isDeployed: info.data.deployed || false,
+              balance: info.data.balance || '0',
+            });
+          } else {
+            console.warn('Proxy info response was not successful:', info);
+            // Set a default proxy info structure
+            setProxyInfo({
+              address: result.proxyAddress,
+              owner: selectedWallet.address,
+              isDeployed: false,
+              balance: '0',
+            });
+          }
+        } catch (error) {
+          console.error('Failed to fetch proxy info:', error);
+          // Set a default proxy info structure even if the API call fails
+          setProxyInfo({
+            address: result.proxyAddress,
+            owner: selectedWallet.address,
+            isDeployed: false,
+            balance: '0',
+          });
+        }
+      } else {
+        throw new Error(result.message || 'Failed to create proxy wallet');
+      }
+    } catch (error) {
+      console.error('Failed to create proxy wallet:', error);
+      setProxyCreationError((error as Error).message);
+      alert('Failed to create proxy wallet: ' + (error as Error).message);
+    } finally {
+      setIsCreatingProxy(false);
+    }
+  };
+
+  // Function to transfer ERC20 tokens using EIP-712 signing
+  const handleTransferERC20 = async () => {
+    console.log('Transfer ERC20 button clicked');
+    console.log('proxyAddress:', proxyAddress);
+    console.log('tokenAddress:', tokenAddress);
+    console.log('erc20Recipient:', erc20Recipient);
+    console.log('erc20Amount:', erc20Amount);
+    console.log('proxyInfo:', proxyInfo);
+
+    if (!proxyAddress || !tokenAddress || !erc20Recipient || !erc20Amount) {
+      alert('Please fill in all fields');
+      return;
+    }
+
+    if (!wallets[selectedWalletIndex]) {
+      alert('Please select a wallet first');
+      return;
+    }
+
+    setIsTransferringERC20(true);
+
+    try {
+      const selectedWallet = wallets[selectedWalletIndex];
+      console.log('Transferring ERC20 tokens...');
+
+      // For now, we'll use a placeholder verifying contract address
+      // In a real implementation, this would be the actual proxy address
+      const verifyingContract = proxyAddress;
+
+      const result = await transferERC20WithSignature(
+        proxyAddress,
+        selectedWallet.address,
+        tokenAddress,
+        erc20Recipient,
+        erc20Amount,
+        verifyingContract
+      );
+
+      if (result.success) {
+        setErc20TxHash(result.transactionHash);
+        alert(
+          `ERC20 transfer successful! Transaction: ${result.transactionHash}`
+        );
+        setShowERC20Modal(false);
+        // Reset form
+        setTokenAddress('');
+        setErc20Recipient('');
+        setErc20Amount('');
+      } else {
+        throw new Error(result.message || 'Failed to transfer ERC20 tokens');
+      }
+    } catch (error) {
+      console.error('Failed to transfer ERC20:', error);
+      alert('Failed to transfer ERC20: ' + (error as Error).message);
+    } finally {
+      setIsTransferringERC20(false);
+    }
+  };
+
   return (
     <div className="dashboard-container">
       <div className="dashboard-header">
@@ -395,6 +562,98 @@ export function Dashboard() {
             </button>
             <button className="action-button">Manage Wallets</button>
             <button className="action-button">Settings</button>
+          </div>
+        </div>
+
+        {/* Proxy Wallet Management */}
+        <div className="info-card">
+          <h2>Proxy Wallet Management</h2>
+          <div className="proxy-wallet-section">
+            {proxyAddress ? (
+              <div className="proxy-info">
+                <h3>Current Proxy Wallet</h3>
+                <div className="proxy-address">
+                  <span className="label">Address:</span>
+                  <div className="address-container">
+                    <span className="value">{formatAddress(proxyAddress)}</span>
+                    <button
+                      onClick={() => copyToClipboard(proxyAddress)}
+                      className="copy-button"
+                      title="Copy proxy address"
+                    >
+                      📋
+                    </button>
+                  </div>
+                </div>
+                {proxyInfo && (
+                  <div className="proxy-details">
+                    <div className="info-item">
+                      <span className="label">Owner:</span>
+                      <span className="value">
+                        {formatAddress(proxyInfo.owner)}
+                      </span>
+                    </div>
+                    <div className="info-item">
+                      <span className="label">Deployed:</span>
+                      <span className="value">
+                        {proxyInfo.isDeployed ? 'Yes' : 'No'}
+                      </span>
+                    </div>
+                    <div className="info-item">
+                      <span className="label">Balance:</span>
+                      <span className="value">
+                        {proxyInfo.balance || '0'} HYPE
+                      </span>
+                    </div>
+                  </div>
+                )}
+                <div className="proxy-actions">
+                  <button
+                    className="action-button"
+                    onClick={() => {
+                      console.log(
+                        'Transfer ERC20 button clicked, proxyInfo:',
+                        proxyInfo
+                      );
+                      setShowERC20Modal(true);
+                    }}
+                    disabled={!proxyInfo?.isDeployed}
+                    title={
+                      !proxyInfo?.isDeployed
+                        ? 'Proxy not deployed yet'
+                        : 'Transfer ERC20 tokens'
+                    }
+                  >
+                    Transfer ERC20
+                  </button>
+                  <button
+                    className="action-button secondary"
+                    onClick={() => refreshProxyInfo(proxyAddress)}
+                    title="Refresh proxy info"
+                  >
+                    Refresh
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="no-proxy">
+                <p>No proxy wallet created yet</p>
+                <button
+                  onClick={handleCreateProxyWallet}
+                  disabled={isCreatingProxy || wallets.length === 0}
+                  className="create-proxy-button"
+                >
+                  {isCreatingProxy
+                    ? 'Creating Proxy...'
+                    : 'Create Proxy Wallet'}
+                </button>
+                {proxyCreationError && (
+                  <div className="error-message">
+                    Error: {proxyCreationError}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -561,6 +820,128 @@ export function Dashboard() {
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* ERC20 Transfer Modal */}
+      {showERC20Modal && (
+        <div className="modal-overlay">
+          <div className="modal">
+            <div className="modal-header">
+              <h2>Transfer ERC20 Tokens</h2>
+              <button
+                className="close-button"
+                onClick={() => setShowERC20Modal(false)}
+              >
+                ×
+              </button>
+            </div>
+            <div className="modal-content">
+              <div className="input-group">
+                <label htmlFor="token-address">Token Contract Address</label>
+                <input
+                  id="token-address"
+                  type="text"
+                  placeholder="0x..."
+                  value={tokenAddress}
+                  onChange={(e) => setTokenAddress(e.target.value)}
+                  className="modal-input"
+                />
+              </div>
+              <div className="input-group">
+                <label htmlFor="erc20-recipient">Recipient Address</label>
+                <input
+                  id="erc20-recipient"
+                  type="text"
+                  placeholder="0x..."
+                  value={erc20Recipient}
+                  onChange={(e) => setErc20Recipient(e.target.value)}
+                  className="modal-input"
+                />
+              </div>
+              <div className="input-group">
+                <label htmlFor="erc20-amount">Amount</label>
+                <input
+                  id="erc20-amount"
+                  type="number"
+                  step="0.000001"
+                  placeholder="100"
+                  value={erc20Amount}
+                  onChange={(e) => setErc20Amount(e.target.value)}
+                  className="modal-input"
+                />
+              </div>
+              <div className="proxy-info-small">
+                <h4>Proxy Wallet Info</h4>
+                <p>
+                  <strong>Proxy Address:</strong> {formatAddress(proxyAddress)}
+                </p>
+                <p>
+                  <strong>Owner:</strong>{' '}
+                  {formatAddress(wallets[selectedWalletIndex]?.address || '')}
+                </p>
+              </div>
+              <div className="gas-info">
+                <h4>⚠️ Important Notes</h4>
+                <p>
+                  <strong>This will use EIP-712 signing</strong> - you'll sign a
+                  message instead of sending a transaction directly.
+                </p>
+                <p>
+                  The backend will execute the transfer on your behalf using the
+                  signed message.
+                </p>
+              </div>
+              <div className="modal-actions">
+                <button
+                  className="cancel-button"
+                  onClick={() => setShowERC20Modal(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="send-button"
+                  onClick={handleTransferERC20}
+                  disabled={
+                    isTransferringERC20 ||
+                    !tokenAddress ||
+                    !erc20Recipient ||
+                    !erc20Amount
+                  }
+                >
+                  {isTransferringERC20 ? 'Transferring...' : 'Transfer ERC20'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ERC20 Transaction Hash Display */}
+      {erc20TxHash && (
+        <div className="info-card">
+          <h2>Latest ERC20 Transfer</h2>
+          <div className="tx-hash">
+            <span className="label">Transaction Hash:</span>
+            <div className="hash-container">
+              <span className="value">{erc20TxHash}</span>
+              <button
+                onClick={() => copyToClipboard(erc20TxHash)}
+                className="copy-button"
+                title="Copy transaction hash"
+              >
+                📋
+              </button>
+            </div>
+          </div>
+          <a
+            href={`https://explorer.hyperliquid.xyz/tx/${erc20TxHash}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="view-on-etherscan"
+          >
+            View on Hyperliquid Explorer ↗
+          </a>
         </div>
       )}
     </div>
