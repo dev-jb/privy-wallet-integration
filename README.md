@@ -1,149 +1,313 @@
-# Privy Authentication Demo
+# Gnosis Safe Proxy with Privy Integration
 
-A modern React application demonstrating wallet authentication using Privy with MetaMask and email login support.
+A React application that demonstrates how to create and manage Gnosis Safe proxy wallets using Privy for authentication and EIP-712 signing for secure transactions.
 
-## Features
+## Overview
 
-- 🔐 **MetaMask Integration** - Connect with MetaMask wallet
-- 📧 **Email Authentication** - Sign in with email (creates embedded wallet)
-- 🚀 **Hyperliquid Support** - Native HYPE token transfers on Hyperliquid network
-- 🎨 **Modern UI** - Beautiful, responsive design
-- ⚡ **TypeScript** - Full type safety
-- 🔗 **Wallet Management** - View connected wallets and addresses
+This application allows users to:
 
-## Quick Start
+- Authenticate using Privy (social login, email, or wallet connection)
+- Create Gnosis Safe proxy wallets on Hyperliquid Testnet
+- Transfer ERC20 tokens through the proxy wallets using EIP-712 signatures
+- Manage wallet connections and view balances
 
-### 1. Get Privy App ID
+## Architecture
 
-1. Visit [Privy Dashboard](https://dashboard.privy.io/)
-2. Create a new app or use an existing one
-3. Copy your App ID
+### Frontend (React + TypeScript)
 
-### 2. Environment Setup
+- **Privy**: Authentication and wallet management
+- **Wagmi**: Ethereum chain interactions
+- **EIP-712**: Structured data signing for Safe transactions
+- **Backend API**: NestJS service for blockchain operations
 
-```bash
-# Copy the example environment file
-cp env.example .env
+### Backend (NestJS)
 
-# Edit .env and add your Privy App ID
-REACT_APP_PRIVY_APP_ID=your-privy-app-id-here
+- **Ethers.js**: Blockchain interactions and signature verification
+- **Gnosis Safe**: Smart contract wallet management
+- **Relayer Service**: Gasless transactions
+
+## Flow Diagram
+
+```mermaid
+graph TD
+    A[User Opens App] --> B[Privy Authentication]
+    B --> C[Connect Wallet/Login]
+    C --> D[Select Wallet]
+    D --> E[Create Proxy Wallet]
+    E --> F[Backend: Deploy Safe Proxy]
+    F --> G[Get Proxy Info]
+    G --> H[Transfer ERC20 Modal]
+    H --> I[Get Transfer Hash]
+    I --> J[Sign EIP-712 Data]
+    J --> K[Execute Transfer]
+    K --> L[Transaction Complete]
 ```
 
-### 3. Install Dependencies
+## Detailed Flow
 
-```bash
-npm install
+### 1. Authentication & Wallet Connection
+
+```typescript
+// User authenticates with Privy
+const { ready, authenticated, user, login, logout } = usePrivy();
+
+// Connect to Ethereum wallet
+const { connectWallet } = useWallets();
 ```
 
-### 4. Start Development Server
+**What happens:**
 
-```bash
-npm start
+- User clicks "Connect Wallet" or uses social login
+- Privy handles authentication (Google, Twitter, email, etc.)
+- Wallet connection is established
+- User's wallet address is available for transactions
+
+### 2. Proxy Wallet Creation
+
+```typescript
+const handleCreateProxyWallet = async () => {
+  // Generate random salt
+  const salt = Math.floor(Math.random() * 1000000).toString();
+
+  // Create simple message for signing
+  const message = `Create proxy wallet for owner: ${owner} with salt: ${salt}`;
+
+  // Sign with Privy
+  const signature = await signMessage({ message });
+
+  // Call backend to create proxy
+  const result = await backendApi.createProxy({
+    owner,
+    signature,
+    salt,
+  });
+};
 ```
 
-The app will open at `http://localhost:3000`
+**Backend Process:**
 
-## Configuration
+1. Verifies the signature using `ethers.verifyMessage()`
+2. Deploys Gnosis Safe proxy using `SafeProxyFactory`
+3. Sets up the proxy with the user as the owner
+4. Returns proxy address and transaction hash
 
-### Privy App Settings
+### 3. ERC20 Token Transfer
 
-In your Privy dashboard, make sure to configure:
+```typescript
+const handleTransferERC20 = async () => {
+  // Get transaction data from backend
+  const hashResponse = await backendApi.getTransferHash({
+    proxyAddress,
+    tokenAddress,
+    to,
+    amount,
+  });
 
-1. **Login Methods**: Enable "Email" and "Wallet"
-2. **Wallet Connections**: Enable "MetaMask"
-3. **Embedded Wallets**: Enable for users without wallets
-4. **Appearance**: Customize theme and branding
+  // Create EIP-712 typed data for Safe transaction
+  const message = {
+    domain: {
+      chainId: 998,
+      verifyingContract: proxyAddress,
+    },
+    types: {
+      SafeTx: [
+        { name: 'to', type: 'address' },
+        { name: 'value', type: 'uint256' },
+        // ... other Safe transaction fields
+      ],
+    },
+    primaryType: 'SafeTx',
+    message: txData,
+  };
 
-### Supported Networks
+  // Sign the EIP-712 typed data
+  const signature = await signTypedData(message);
 
-The app is configured to work with:
-
-- **Hyperliquid Testnet (Chain ID: 998)** - Default for development
-- Hyperliquid Mainnet (Chain ID: 999)
-
-### Getting Testnet Tokens
-
-For testing, you can get free HYPE testnet tokens from the Hyperliquid testnet faucet.
-
-## Project Structure
-
+  // Execute transfer
+  const result = await backendApi.transferERC20({
+    proxyAddress,
+    owner,
+    ownerSignature: signature,
+    tokenAddress,
+    to,
+    amount,
+  });
+};
 ```
-src/
-├── components/
-│   ├── AuthApp.tsx          # Main auth wrapper
-│   ├── LoginComponent.tsx   # Login UI with MetaMask & email
-│   └── Dashboard.tsx        # User dashboard
-├── App.tsx                  # App with PrivyProvider setup
-└── App.css                  # Modern styling
-```
+
+**Backend Process:**
+
+1. Creates Safe transaction data for ERC20 transfer
+2. Verifies EIP-712 signature using `ethers.verifyTypedData()`
+3. Executes the transaction through the Safe proxy
+4. Pays gas fees using relayer wallet
+5. Returns transaction hash
 
 ## Key Components
 
-### PrivyProvider
+### Frontend Components
 
-Wraps the entire app with Privy authentication context and Wagmi configuration.
+#### `Dashboard.tsx`
 
-### LoginComponent
+- Main application interface
+- Wallet connection management
+- Proxy wallet creation
+- ERC20 transfer modal
+- Balance and status display
 
-- MetaMask wallet connection
-- Email authentication with embedded wallet creation
-- Modern, responsive UI
+#### `useEIP712Signing.ts`
 
-### Dashboard
+- Custom hook for EIP-712 signing
+- Handles both simple message signing (proxy creation) and typed data signing (transfers)
+- Manages backend API calls
 
-- User information display
-- Connected wallet management
-- Quick action buttons
+#### `backendApi.ts`
 
-## Customization
+- TypeScript interfaces for all API requests/responses
+- HTTP client for backend communication
+- Error handling and response parsing
 
-### Styling
+### Backend Services
 
-Edit `src/App.css` to customize the appearance. The design uses:
+#### `ProxyService`
 
-- CSS Grid for layouts
-- CSS Custom Properties for theming
-- Smooth animations and transitions
+- **`createProxy()`**: Deploys Gnosis Safe proxy wallets
+- **`getProxyInfo()`**: Retrieves proxy wallet information
+- **`transferERC20()`**: Executes ERC20 transfers through Safe
+- **`getTransferHash()`**: Generates transaction data for signing
 
-### Privy Configuration
+## Security Features
 
-Modify the `PrivyProvider` config in `src/App.tsx`:
+### EIP-712 Signing
 
-- Appearance settings
-- Login methods
-- Wallet connections
-- Embedded wallet behavior
+- **Proxy Creation**: Simple message signing for wallet creation
+- **Token Transfers**: Structured EIP-712 signing for Safe transactions
+- **Signature Verification**: Backend verifies all signatures before execution
+
+### Safe Integration
+
+- **Multi-sig Support**: Built on Gnosis Safe infrastructure
+- **Gasless Transactions**: Relayer pays for gas fees
+- **Transaction Batching**: Support for complex transaction operations
+
+## Configuration
+
+### Environment Variables
+
+```bash
+# Frontend (.env)
+REACT_APP_PRIVY_APP_ID=your_privy_app_id
+REACT_APP_BACKEND_URL=http://localhost:3000
+
+# Backend (.env)
+RPC_URL=your_hyperliquid_testnet_rpc
+PRIVATE_KEY=your_relayer_private_key
+SAFE_SINGLETON_ADDRESS=0x...
+SAFE_PROXY_FACTORY_ADDRESS=0x...
+```
+
+### Network Configuration
+
+- **Chain**: Hyperliquid Testnet (Chain ID: 998)
+- **RPC**: Configured in `App.tsx` with custom chain definitions
+- **Safe Contracts**: Deployed on Hyperliquid Testnet
+
+## API Endpoints
+
+### Proxy Management
+
+- `POST /api/proxy/create` - Create new proxy wallet
+- `GET /api/proxy/info/:address` - Get proxy wallet information
+- `GET /api/proxy/relayer` - Get relayer information
+
+### Token Transfers
+
+- `POST /api/proxy/transfer-erc20` - Execute ERC20 transfer
+- `POST /api/proxy/transfer-hash` - Get transfer transaction data
+- `GET /api/proxy/erc20-balance/:address/:token` - Get token balance
+
+## Error Handling
+
+### Frontend
+
+- Form validation for required fields
+- Network error handling with user-friendly messages
+- Loading states for all async operations
+- Console logging for debugging
+
+### Backend
+
+- Signature verification failures
+- Insufficient balance errors
+- Network connectivity issues
+- Safe transaction execution errors
+
+## Testing the Flow
+
+1. **Start the Backend**:
+
+   ```bash
+   cd /path/to/proxy-be
+   npm run start:dev
+   ```
+
+2. **Start the Frontend**:
+
+   ```bash
+   npm start
+   ```
+
+3. **Test Flow**:
+   - Connect wallet using Privy
+   - Create a proxy wallet
+   - Wait for deployment confirmation
+   - Open Transfer ERC20 modal
+   - Enter token address, recipient, and amount
+   - Sign the EIP-712 transaction
+   - Confirm transfer execution
 
 ## Troubleshooting
 
 ### Common Issues
 
-1. **"App ID not found" error**
+1. **Transfer ERC20 Button Disabled**
 
-   - Make sure your `.env` file has the correct `REACT_APP_PRIVY_APP_ID`
-   - Verify the App ID in your Privy dashboard
+   - Check if proxy is deployed (`isDeployed: true`)
+   - Use the "Refresh" button to update proxy info
+   - Verify backend is running and accessible
 
-2. **MetaMask not connecting**
+2. **Signature Verification Failed**
 
-   - Ensure MetaMask is installed and unlocked
-   - Check that the correct network is selected
+   - Ensure you're using the correct wallet that created the proxy
+   - Check that the message format matches backend expectations
+   - Verify network connection and RPC endpoint
 
-3. **Email login not working**
-   - Verify email login is enabled in your Privy dashboard
-   - Check browser console for error messages
+3. **Transaction Fails**
+   - Check relayer balance for gas fees
+   - Verify token contract address and recipient address
+   - Ensure sufficient token balance in proxy wallet
 
-### Development Tips
+### Debug Information
 
-- Use browser dev tools to inspect Privy's authentication state
-- Check the Network tab for API calls to Privy
-- Enable debug mode in Privy dashboard for detailed logs
+- Check browser console for detailed logs
+- Backend logs show signature verification and transaction details
+- Network tab shows API request/response data
 
-## Learn More
+## Dependencies
 
-- [Privy Documentation](https://docs.privy.io/)
-- [Privy React SDK](https://docs.privy.io/guide/react)
-- [Wagmi Documentation](https://wagmi.sh/)
+### Frontend
+
+- `@privy-io/react-auth` - Authentication
+- `@privy-io/wagmi-connector` - Wallet connection
+- `wagmi` - Ethereum interactions
+- `viem` - Ethereum utilities
+
+### Backend
+
+- `@nestjs/core` - NestJS framework
+- `ethers` - Ethereum interactions
+- `@gnosis/safe-core-sdk` - Safe integration
 
 ## License
 
-MIT
+MIT License - See LICENSE file for details

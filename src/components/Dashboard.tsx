@@ -45,6 +45,9 @@ export function Dashboard() {
   const [isTransferringERC20, setIsTransferringERC20] = useState(false);
   const [erc20TxHash, setErc20TxHash] = useState('');
 
+  // Get the selected wallet from Privy's wallet system
+  const selectedWallet = wallets[selectedWalletIndex];
+
   // Function to refresh proxy info
   const refreshProxyInfo = async (address: string) => {
     try {
@@ -225,7 +228,7 @@ export function Dashboard() {
   }, [chainId, switchToHyperliquid]);
 
   const handleSendToken = async () => {
-    if (!recipientAddress || !amount || !wallets[selectedWalletIndex]) return;
+    if (!recipientAddress || !amount || !selectedWallet) return;
 
     setIsSending(true);
     try {
@@ -240,7 +243,6 @@ export function Dashboard() {
       // Convert amount to wei (HYPE has 18 decimals like ETH)
       const amountInWei = (parseFloat(amount) * Math.pow(10, 18)).toString();
 
-      const selectedWallet = wallets[selectedWalletIndex];
       console.log(
         `Sending from wallet: ${selectedWallet.address} (${selectedWallet.walletClientType})`
       );
@@ -311,7 +313,7 @@ export function Dashboard() {
 
   // Function to create a proxy wallet using EIP-712 signing
   const handleCreateProxyWallet = async () => {
-    if (!wallets[selectedWalletIndex]) {
+    if (!selectedWallet) {
       alert('Please select a wallet first');
       return;
     }
@@ -320,8 +322,23 @@ export function Dashboard() {
     setProxyCreationError('');
 
     try {
-      const selectedWallet = wallets[selectedWalletIndex];
       console.log('Creating proxy wallet for:', selectedWallet.address);
+      console.log('Selected wallet object:', selectedWallet);
+
+      // Check if wallet is properly connected
+      if (!selectedWallet || !selectedWallet.address) {
+        throw new Error(
+          'No wallet selected. Please select a wallet and try again.'
+        );
+      }
+
+      // For external wallets, we trust Privy's wallet state
+      // Privy manages the wallet connections, so if the wallet is in the wallets array,
+      // it should be properly connected
+      if (selectedWallet.walletClientType !== 'privy') {
+        console.log('Using external wallet:', selectedWallet.walletClientType);
+        // The wallet connection validation will be handled in the signing function
+      }
 
       // For now, we'll use a placeholder verifying contract address
       // In a real implementation, this would be the actual SafeProxyFactory address
@@ -329,7 +346,8 @@ export function Dashboard() {
 
       const result = await createProxyWithSignature(
         selectedWallet.address,
-        verifyingContract
+        verifyingContract,
+        selectedWallet
       );
 
       if (result.success) {
@@ -395,7 +413,7 @@ export function Dashboard() {
       return;
     }
 
-    if (!wallets[selectedWalletIndex]) {
+    if (!selectedWallet) {
       alert('Please select a wallet first');
       return;
     }
@@ -403,7 +421,6 @@ export function Dashboard() {
     setIsTransferringERC20(true);
 
     try {
-      const selectedWallet = wallets[selectedWalletIndex];
       console.log('Transferring ERC20 tokens...');
 
       // For now, we'll use a placeholder verifying contract address
@@ -416,7 +433,8 @@ export function Dashboard() {
         tokenAddress,
         erc20Recipient,
         erc20Amount,
-        verifyingContract
+        verifyingContract,
+        selectedWallet
       );
 
       if (result.success) {
@@ -547,18 +565,13 @@ export function Dashboard() {
               onClick={() => setShowSendModal(true)}
               disabled={wallets.length === 0}
               title={
-                wallets.length > 0
-                  ? `Send from ${formatAddress(
-                      wallets[selectedWalletIndex]?.address || ''
-                    )}`
+                selectedWallet
+                  ? `Send from ${formatAddress(selectedWallet.address)}`
                   : 'No wallets available'
               }
             >
               Send HYPE{' '}
-              {wallets.length > 0 &&
-                `(${formatAddress(
-                  wallets[selectedWalletIndex]?.address || ''
-                )})`}
+              {selectedWallet && `(${formatAddress(selectedWallet.address)})`}
             </button>
             <button className="action-button">Manage Wallets</button>
             <button className="action-button">Settings</button>
@@ -777,13 +790,13 @@ export function Dashboard() {
                       {formatAddress(wallet.address)} (
                       {wallet.walletClientType === 'privy'
                         ? 'Embedded'
-                        : 'MetaMask'}
+                        : wallet.walletClientType}
                       )
                     </option>
                   ))}
                 </select>
                 <div className="wallet-info-small">
-                  Selected: {wallets[selectedWalletIndex]?.address}
+                  Selected: {selectedWallet?.address || 'No wallet selected'}
                 </div>
               </div>
               <div className="gas-info">
@@ -878,7 +891,7 @@ export function Dashboard() {
                 </p>
                 <p>
                   <strong>Owner:</strong>{' '}
-                  {formatAddress(wallets[selectedWalletIndex]?.address || '')}
+                  {formatAddress(selectedWallet?.address || '')}
                 </p>
               </div>
               <div className="gas-info">

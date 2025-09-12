@@ -1,21 +1,42 @@
 import { useCallback } from 'react';
-import { usePrivy } from '@privy-io/react-auth';
+import { usePrivy, useSignMessage } from '@privy-io/react-auth';
 import { backendApi } from '../services/backendApi';
 
 export function useEIP712Signing() {
-  const { signMessage, signTypedData } = usePrivy();
+  const { signTypedData } = usePrivy();
+  const { signMessage } = useSignMessage();
 
   const createProxyWithSignature = useCallback(
-    async (owner: string, verifyingContract: string) => {
+    async (owner: string, verifyingContract: string, walletClient: any) => {
       try {
+        // Use Privy's signMessage for both embedded and external wallets
+        // This is the recommended approach according to Privy documentation
+        const signMessageByWalletType = async (
+          message: string,
+          walletClient: any
+        ) => {
+          console.log('Signing message with wallet:', walletClient);
+          console.log('Wallet type:', walletClient?.walletClientType);
+          console.log('Wallet address:', walletClient?.address);
+
+          // Use Privy's signMessage with the specific wallet address
+          // This works for both embedded and external wallets
+          return await signMessage(
+            { message },
+            {
+              address: walletClient.address, // Specify the wallet to use for signing
+            }
+          );
+        };
+
         // Generate a random salt for proxy creation
         const salt = Math.floor(Math.random() * 1000000).toString();
 
         // Create a simple string message for the backend to verify
         const message = `Create proxy wallet for owner: ${owner} with salt: ${salt}`;
 
-        // Sign the message using signMessage
-        const signature = await signMessage({ message });
+        // Sign the message using the appropriate method based on wallet type
+        const signature = await signMessageByWalletType(message, walletClient);
 
         // Call backend to create proxy
         const result = await backendApi.createProxy({
@@ -41,9 +62,28 @@ export function useEIP712Signing() {
       tokenAddress: string,
       to: string,
       amount: string,
-      verifyingContract: string
+      verifyingContract: string,
+      walletClient: any
     ) => {
       try {
+        // Helper function to sign typed data based on wallet type
+        // Use Privy's signTypedData for both embedded and external wallets
+        // This is the recommended approach according to Privy documentation
+        const signTypedDataByWalletType = async (
+          typedData: any,
+          walletClient: any
+        ) => {
+          console.log('Signing typed data with wallet:', walletClient);
+          console.log('Wallet type:', walletClient?.walletClientType);
+          console.log('Wallet address:', walletClient?.address);
+
+          // Use Privy's signTypedData with the specific wallet address
+          // This works for both embedded and external wallets
+          return await signTypedData(typedData, {
+            address: walletClient.address, // Specify the wallet to use for signing
+          });
+        };
+
         // First, get the transfer hash and transaction data from backend
         const hashResponse = await backendApi.getTransferHash({
           proxyAddress,
@@ -99,8 +139,11 @@ export function useEIP712Signing() {
           message: value,
         };
 
-        // Sign the EIP-712 typed data
-        const signature = await signTypedData(message);
+        // Sign the EIP-712 typed data using the appropriate method based on wallet type
+        const signature = await signTypedDataByWalletType(
+          message,
+          walletClient
+        );
 
         // Call backend to execute transfer
         const result = await backendApi.transferERC20({
