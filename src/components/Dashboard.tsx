@@ -5,10 +5,12 @@ import { useSendTransaction } from '@privy-io/react-auth';
 import { useCreateWallet } from '@privy-io/react-auth';
 import { useSwitchChain, useChainId, useAccount, useBalance } from 'wagmi';
 import { useEIP712Signing } from '../hooks/useEIP712Signing';
+import { useProxySession } from '../hooks/useProxySession';
+import { useProxyBalance } from '../hooks/useProxyBalance';
 import { backendApi } from '../services/backendApi';
 
 export function Dashboard() {
-  const { user, logout } = usePrivy();
+  const { user, logout, ready } = usePrivy();
   const { wallets } = useWallets();
   const { sendTransaction } = useSendTransaction();
   const { createWallet } = useCreateWallet();
@@ -17,6 +19,15 @@ export function Dashboard() {
   const { connector } = useAccount();
   const { createProxyWithSignature, transferERC20WithSignature } =
     useEIP712Signing();
+  const { proxyAddress, refreshProxyStatus, clearProxyFromSession } =
+    useProxySession();
+  const {
+    balance: tokenBalance,
+    nativeBalance,
+    isLoading: isBalanceLoading,
+    error: balanceError,
+    refetch: refetchBalance,
+  } = useProxyBalance(proxyAddress);
 
   // State for send token modal
   const [showSendModal, setShowSendModal] = useState(false);
@@ -32,18 +43,20 @@ export function Dashboard() {
   const [walletCreationError, setWalletCreationError] = useState('');
 
   // State for proxy wallet management
-  const [proxyAddress, setProxyAddress] = useState('');
   const [isCreatingProxy, setIsCreatingProxy] = useState(false);
+  const [isLoadingProxyInfo, setIsLoadingProxyInfo] = useState(false);
   const [proxyCreationError, setProxyCreationError] = useState('');
   const [proxyInfo, setProxyInfo] = useState<any>(null);
 
   // State for ERC20 transfer modal
   const [showERC20Modal, setShowERC20Modal] = useState(false);
-  const [tokenAddress, setTokenAddress] = useState('');
   const [erc20Recipient, setErc20Recipient] = useState('');
   const [erc20Amount, setErc20Amount] = useState('');
   const [isTransferringERC20, setIsTransferringERC20] = useState(false);
   const [erc20TxHash, setErc20TxHash] = useState('');
+
+  // Get token address from environment
+  const tokenAddress = process.env.REACT_APP_ERC20_TOKEN_ADDRESS || '';
 
   // Get the selected wallet from Privy's wallet system
   const selectedWallet = wallets[selectedWalletIndex];
@@ -65,6 +78,17 @@ export function Dashboard() {
     }
   };
 
+  // Auto-refresh proxy info when proxy wallet is loaded
+  useEffect(() => {
+    if (proxyAddress) {
+      console.log(
+        '🔄 Auto-refreshing proxy info for loaded proxy wallet:',
+        proxyAddress
+      );
+      refreshProxyInfo(proxyAddress);
+    }
+  }, [proxyAddress]);
+
   const formatAddress = (address: string | undefined) => {
     if (!address) return 'N/A';
     return `${address.slice(0, 6)}...${address.slice(-4)}`;
@@ -73,64 +97,6 @@ export function Dashboard() {
   const copyToClipboard = (text: string) => {
     navigator.clipboard.writeText(text);
     // You could add a toast notification here
-  };
-
-  // Component to display wallet balance
-  const WalletBalance = ({ address }: { address: string }) => {
-    console.log('WalletBalance - Current chainId:', chainId);
-    console.log('WalletBalance - Address:', address);
-    console.log('WalletBalance - Will fetch balance:', chainId === 998);
-
-    const {
-      data: balance,
-      isLoading,
-      refetch,
-    } = useBalance({
-      address: chainId === 998 ? (address as `0x${string}`) : undefined,
-      chainId: 998, // Force Hyperliquid Testnet
-    });
-
-    console.log('WalletBalance - Balance data:', balance);
-    console.log('WalletBalance - Is loading:', isLoading);
-
-    const formatBalance = (balance: bigint | undefined, decimals: number) => {
-      if (!balance) return '0.000000';
-      const divisor = BigInt(10 ** decimals);
-      const whole = balance / divisor;
-      const remainder = balance % divisor;
-      const fractional = remainder
-        .toString()
-        .padStart(decimals, '0')
-        .slice(0, 6);
-      return `${whole.toString()}.${fractional}`;
-    };
-
-    return (
-      <div className="wallet-balance">
-        <span className="balance-label">Balance:</span>
-        <span className="balance-value">
-          {chainId !== 998 ? (
-            <span className="network-warning">
-              Switch to Hyperliquid Testnet
-            </span>
-          ) : isLoading ? (
-            <span className="loading">Loading...</span>
-          ) : (
-            `${formatBalance(balance?.value, balance?.decimals || 18)} ${
-              balance?.symbol || 'HYPE'
-            }`
-          )}
-        </span>
-        <button
-          onClick={() => refetch()}
-          className="refresh-balance-button"
-          title="Refresh balance"
-          disabled={isLoading || chainId !== 998}
-        >
-          🔄
-        </button>
-      </div>
-    );
   };
 
   const switchToHyperliquid = useCallback(async () => {
@@ -226,6 +192,84 @@ export function Dashboard() {
       switchToHyperliquid();
     }
   }, [chainId, switchToHyperliquid]);
+
+  // Show loading state while wallet is not ready
+  if (!ready) {
+    return (
+      <div className="loading-container">
+        <div className="loading-spinner"></div>
+        <p>Loading wallet...</p>
+      </div>
+    );
+  }
+
+  // Show loading state if no wallets are available
+  if (wallets.length === 0) {
+    return (
+      <div className="loading-container">
+        <div className="loading-spinner"></div>
+        <p>No wallet available. Please connect a wallet.</p>
+      </div>
+    );
+  }
+
+  // Component to display wallet balance
+  const WalletBalance = ({ address }: { address: string }) => {
+    console.log('WalletBalance - Current chainId:', chainId);
+    console.log('WalletBalance - Address:', address);
+    console.log('WalletBalance - Will fetch balance:', chainId === 998);
+
+    const {
+      data: balance,
+      isLoading,
+      refetch,
+    } = useBalance({
+      address: chainId === 998 ? (address as `0x${string}`) : undefined,
+      chainId: 998, // Force Hyperliquid Testnet
+    });
+
+    console.log('WalletBalance - Balance data:', balance);
+    console.log('WalletBalance - Is loading:', isLoading);
+
+    const formatBalance = (balance: bigint | undefined, decimals: number) => {
+      if (!balance) return '0.000000';
+      const divisor = BigInt(10 ** decimals);
+      const whole = balance / divisor;
+      const remainder = balance % divisor;
+      const fractional = remainder
+        .toString()
+        .padStart(decimals, '0')
+        .slice(0, 6);
+      return `${whole.toString()}.${fractional}`;
+    };
+
+    return (
+      <div className="wallet-balance">
+        <span className="balance-label">Balance:</span>
+        <span className="balance-value">
+          {chainId !== 998 ? (
+            <span className="network-warning">
+              Switch to Hyperliquid Testnet
+            </span>
+          ) : isLoading ? (
+            <span className="loading">Loading...</span>
+          ) : (
+            `${formatBalance(balance?.value, balance?.decimals || 18)} ${
+              balance?.symbol || 'HYPE'
+            }`
+          )}
+        </span>
+        <button
+          onClick={() => refetch()}
+          className="refresh-balance-button"
+          title="Refresh balance"
+          disabled={isLoading || chainId !== 998}
+        >
+          🔄
+        </button>
+      </div>
+    );
+  };
 
   const handleSendToken = async () => {
     if (!recipientAddress || !amount || !selectedWallet) return;
@@ -351,10 +395,12 @@ export function Dashboard() {
       );
 
       if (result.success) {
-        setProxyAddress(result.proxyAddress);
         alert(
           `Proxy wallet created successfully! Address: ${result.proxyAddress}`
         );
+
+        // Show loader while fetching proxy info
+        setIsLoadingProxyInfo(true);
 
         // Fetch proxy info
         try {
@@ -386,6 +432,8 @@ export function Dashboard() {
             isDeployed: false,
             balance: '0',
           });
+        } finally {
+          setIsLoadingProxyInfo(false);
         }
       } else {
         throw new Error(result.message || 'Failed to create proxy wallet');
@@ -408,8 +456,15 @@ export function Dashboard() {
     console.log('erc20Amount:', erc20Amount);
     console.log('proxyInfo:', proxyInfo);
 
-    if (!proxyAddress || !tokenAddress || !erc20Recipient || !erc20Amount) {
+    if (!proxyAddress || !erc20Recipient || !erc20Amount) {
       alert('Please fill in all fields');
+      return;
+    }
+
+    if (!tokenAddress) {
+      alert(
+        'Token address not configured. Please set REACT_APP_ERC20_TOKEN_ADDRESS environment variable.'
+      );
       return;
     }
 
@@ -444,7 +499,6 @@ export function Dashboard() {
         );
         setShowERC20Modal(false);
         // Reset form
-        setTokenAddress('');
         setErc20Recipient('');
         setErc20Amount('');
       } else {
@@ -555,29 +609,6 @@ export function Dashboard() {
           )}
         </div>
 
-        {/* Quick Actions */}
-        <div className="info-card">
-          <h2>Quick Actions</h2>
-          <div className="actions-grid">
-            <button className="action-button">View Transactions</button>
-            <button
-              className="action-button"
-              onClick={() => setShowSendModal(true)}
-              disabled={wallets.length === 0}
-              title={
-                selectedWallet
-                  ? `Send from ${formatAddress(selectedWallet.address)}`
-                  : 'No wallets available'
-              }
-            >
-              Send HYPE{' '}
-              {selectedWallet && `(${formatAddress(selectedWallet.address)})`}
-            </button>
-            <button className="action-button">Manage Wallets</button>
-            <button className="action-button">Settings</button>
-          </div>
-        </div>
-
         {/* Proxy Wallet Management */}
         <div className="info-card">
           <h2>Proxy Wallet Management</h2>
@@ -588,9 +619,11 @@ export function Dashboard() {
                 <div className="proxy-address">
                   <span className="label">Address:</span>
                   <div className="address-container">
-                    <span className="value">{formatAddress(proxyAddress)}</span>
+                    <span className="value">
+                      {formatAddress(proxyAddress || '')}
+                    </span>
                     <button
-                      onClick={() => copyToClipboard(proxyAddress)}
+                      onClick={() => copyToClipboard(proxyAddress || '')}
                       className="copy-button"
                       title="Copy proxy address"
                     >
@@ -598,29 +631,100 @@ export function Dashboard() {
                     </button>
                   </div>
                 </div>
-                {proxyInfo && (
+                {/* Balance Information */}
+                <div className="proxy-balance">
+                  <h4>Balances</h4>
+                  <div className="balance-item">
+                    <span className="label">Native Token:</span>
+                    <span className="value">
+                      {isBalanceLoading ? 'Loading...' : `${nativeBalance} ETH`}
+                    </span>
+                  </div>
+                  <div className="balance-item">
+                    <span className="label">ERC20 Token:</span>
+                    <span className="value">
+                      {isBalanceLoading
+                        ? 'Loading...'
+                        : `${tokenBalance} TOKENS`}
+                    </span>
+                    <button
+                      onClick={() => refetchBalance()}
+                      className="refresh-button"
+                      title="Refresh balance"
+                    >
+                      🔄
+                    </button>
+                  </div>
+                  {balanceError && (
+                    <div className="balance-error">
+                      <small style={{ color: '#dc3545' }}>{balanceError}</small>
+                    </div>
+                  )}
+                </div>
+
+                {isLoadingProxyInfo ? (
                   <div className="proxy-details">
-                    <div className="info-item">
-                      <span className="label">Owner:</span>
-                      <span className="value">
-                        {formatAddress(proxyInfo.owner)}
-                      </span>
-                    </div>
-                    <div className="info-item">
-                      <span className="label">Deployed:</span>
-                      <span className="value">
-                        {proxyInfo.isDeployed ? 'Yes' : 'No'}
-                      </span>
-                    </div>
-                    <div className="info-item">
-                      <span className="label">Balance:</span>
-                      <span className="value">
-                        {proxyInfo.balance || '0'} HYPE
-                      </span>
+                    <div className="loading-indicator">
+                      <div className="spinner"></div>
+                      <span>Loading proxy details...</span>
                     </div>
                   </div>
+                ) : (
+                  proxyInfo && (
+                    <div className="proxy-details">
+                      <div className="info-item">
+                        <span className="label">Owner:</span>
+                        <span className="value">
+                          {formatAddress(proxyInfo.owner)}
+                        </span>
+                      </div>
+                      <div className="info-item">
+                        <span className="label">Deployed:</span>
+                        <span className="value">
+                          {proxyInfo.isDeployed ? 'Yes' : 'No'}
+                        </span>
+                      </div>
+                    </div>
+                  )
                 )}
                 <div className="proxy-actions">
+                  {/* <button
+                    className="action-button"
+                    onClick={() => {
+                      console.log('🔍 Debug proxy wallet status:');
+                      console.log('Current proxy address:', proxyAddress);
+                      console.log('Selected wallet:', selectedWallet?.address);
+                      console.log(
+                        'Session storage keys:',
+                        Object.keys(sessionStorage).filter((key) =>
+                          key.includes('privy_proxy_wallet')
+                        )
+                      );
+                      console.log(
+                        'All session storage:',
+                        Object.keys(sessionStorage)
+                      );
+                      refreshProxyStatus();
+                    }}
+                    title="Debug proxy wallet linking"
+                    style={{ backgroundColor: '#6c757d', marginRight: '10px' }}
+                  >
+                    🔍 Debug
+                  </button> */}
+                  {/* <button
+                    className="action-button"
+                    onClick={() => {
+                      console.log('🗑️ Clearing proxy wallet from session...');
+                      clearProxyFromSession();
+                      console.log(
+                        'Proxy wallet cleared. Refresh the page to test auto-creation.'
+                      );
+                    }}
+                    title="Clear proxy wallet from session (for testing)"
+                    style={{ backgroundColor: '#dc3545', marginRight: '10px' }}
+                  >
+                    🗑️ Clear
+                  </button> */}
                   <button
                     className="action-button"
                     onClick={() => {
@@ -638,13 +742,6 @@ export function Dashboard() {
                     }
                   >
                     Transfer ERC20
-                  </button>
-                  <button
-                    className="action-button secondary"
-                    onClick={() => refreshProxyInfo(proxyAddress)}
-                    title="Refresh proxy info"
-                  >
-                    Refresh
                   </button>
                 </div>
               </div>
@@ -667,44 +764,6 @@ export function Dashboard() {
                 )}
               </div>
             )}
-          </div>
-        </div>
-
-        {/* Smart Wallet Management */}
-        <div className="info-card">
-          <h2>Smart Wallet Management</h2>
-          <div className="smart-wallet-section">
-            <p className="smart-wallet-description">
-              Create an additional smart wallet for better Hyperliquid
-              transaction support. While the wallet is Ethereum-based, it can
-              seamlessly work on Hyperliquid and other EVM-compatible chains
-              with enhanced features.
-            </p>
-            <div className="smart-wallet-actions">
-              <button
-                onClick={handleCreateHyperliquidWallet}
-                disabled={isCreatingWallet}
-                className="create-smart-wallet-button"
-              >
-                {isCreatingWallet
-                  ? 'Creating Smart Wallet...'
-                  : 'Create Hyperliquid Smart Wallet'}
-              </button>
-              {walletCreationError && (
-                <div className="error-message">
-                  Error: {walletCreationError}
-                </div>
-              )}
-            </div>
-            <div className="smart-wallet-info">
-              <h3>Smart Wallet Benefits:</h3>
-              <ul>
-                <li>✅ EVM-compatible (works on Hyperliquid)</li>
-                <li>✅ Enhanced transaction capabilities</li>
-                <li>✅ Better network switching support</li>
-                <li>✅ Additional wallet for testing</li>
-              </ul>
-            </div>
           </div>
         </div>
 
@@ -851,15 +910,15 @@ export function Dashboard() {
             </div>
             <div className="modal-content">
               <div className="input-group">
-                <label htmlFor="token-address">Token Contract Address</label>
-                <input
-                  id="token-address"
-                  type="text"
-                  placeholder="0x..."
-                  value={tokenAddress}
-                  onChange={(e) => setTokenAddress(e.target.value)}
-                  className="modal-input"
-                />
+                <label>Token Contract Address</label>
+                <div className="token-address-display">
+                  <span className="token-address-value">
+                    {tokenAddress || 'Not configured'}
+                  </span>
+                  <small className="token-address-note">
+                    Configured via environment variable
+                  </small>
+                </div>
               </div>
               <div className="input-group">
                 <label htmlFor="erc20-recipient">Recipient Address</label>
@@ -887,7 +946,8 @@ export function Dashboard() {
               <div className="proxy-info-small">
                 <h4>Proxy Wallet Info</h4>
                 <p>
-                  <strong>Proxy Address:</strong> {formatAddress(proxyAddress)}
+                  <strong>Proxy Address:</strong>{' '}
+                  {formatAddress(proxyAddress || '')}
                 </p>
                 <p>
                   <strong>Owner:</strong>{' '}
@@ -916,10 +976,7 @@ export function Dashboard() {
                   className="send-button"
                   onClick={handleTransferERC20}
                   disabled={
-                    isTransferringERC20 ||
-                    !tokenAddress ||
-                    !erc20Recipient ||
-                    !erc20Amount
+                    isTransferringERC20 || !erc20Recipient || !erc20Amount
                   }
                 >
                   {isTransferringERC20 ? 'Transferring...' : 'Transfer ERC20'}
