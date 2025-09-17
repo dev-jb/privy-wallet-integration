@@ -79,8 +79,12 @@ export function useEIP712Signing() {
 
           // Use Privy's signTypedData with the specific wallet address
           // This works for both embedded and external wallets
+          // Disable UI popup for background signing
           return await signTypedData(typedData, {
-            address: walletClient.address, // Specify the wallet to use for signing
+            address: walletClient.address,
+            uiOptions: {
+              showWalletUIs: false,
+            },
           });
         };
 
