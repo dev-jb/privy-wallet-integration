@@ -1111,3 +1111,11 @@ select.modal-input:focus {
   border-radius: 50%;
   animation: spin 1s linear infinite;
 }
+
+/* Input note styling */
+.input-note {
+  color: #666;
+  font-size: 0.85rem;
+  margin-top: 5px;
+  display: block;
+}

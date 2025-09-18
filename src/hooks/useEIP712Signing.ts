@@ -169,8 +169,127 @@ export function useEIP712Signing() {
     [signTypedData]
   );
 
+  const batchApproveAndStakeWithSignature = useCallback(
+    async (
+      proxyAddress: string,
+      owner: string,
+      tokenAddress: string,
+      stakingContractAddress: string | undefined,
+      amount: string,
+      verifyingContract: string,
+      walletClient: any
+    ) => {
+      try {
+        // Helper function to sign typed data based on wallet type
+        const signTypedDataByWalletType = async (
+          typedData: any,
+          walletClient: any
+        ) => {
+          console.log(
+            'Signing batch approve and stake typed data with wallet:',
+            walletClient
+          );
+          console.log('Wallet type:', walletClient?.walletClientType);
+          console.log('Wallet address:', walletClient?.address);
+
+          // Use Privy's signTypedData with the specific wallet address
+          // This works for both embedded and external wallets
+          // Disable UI popup for background signing
+          return await signTypedData(typedData, {
+            address: walletClient.address,
+            uiOptions: {
+              showWalletUIs: false,
+            },
+          });
+        };
+
+        // First, get the batch hash and transaction data from backend
+        const hashResponse = await backendApi.getApproveAndStakeHash({
+          proxyAddress,
+          tokenAddress,
+          ...(stakingContractAddress && { stakingContractAddress }),
+          amount,
+        });
+
+        if (!hashResponse.success) {
+          throw new Error('Failed to get batch approve and stake hash');
+        }
+
+        const { txData } = hashResponse.data;
+
+        // Create EIP-712 typed data for Safe MultiSend transaction
+        const domain = {
+          chainId: 998, // Hyperliquid Testnet
+          verifyingContract: proxyAddress,
+        };
+
+        const types = {
+          SafeTx: [
+            { name: 'to', type: 'address' },
+            { name: 'value', type: 'uint256' },
+            { name: 'data', type: 'bytes' },
+            { name: 'operation', type: 'uint8' },
+            { name: 'safeTxGas', type: 'uint256' },
+            { name: 'baseGas', type: 'uint256' },
+            { name: 'gasPrice', type: 'uint256' },
+            { name: 'gasToken', type: 'address' },
+            { name: 'refundReceiver', type: 'address' },
+            { name: 'nonce', type: 'uint256' },
+          ],
+        };
+
+        const value = {
+          to: txData.to,
+          value: txData.value,
+          data: txData.data,
+          operation: txData.operation,
+          safeTxGas: txData.safeTxGas,
+          baseGas: txData.baseGas,
+          gasPrice: txData.gasPrice,
+          gasToken: txData.gasToken,
+          refundReceiver: txData.refundReceiver,
+          nonce: txData.nonce,
+        };
+
+        const message = {
+          domain,
+          types,
+          primaryType: 'SafeTx',
+          message: value,
+        };
+
+        // Sign the EIP-712 typed data using the appropriate method based on wallet type
+        const signature = await signTypedDataByWalletType(
+          message,
+          walletClient
+        );
+
+        // Call backend to execute batch approve and stake
+        const result = await backendApi.batchApproveAndStake({
+          proxyAddress,
+          owner,
+          ownerSignature:
+            typeof signature === 'string' ? signature : signature.signature,
+          tokenAddress,
+          ...(stakingContractAddress && { stakingContractAddress }),
+          amount,
+        });
+
+        return result;
+      } catch (error) {
+        console.error(
+          'Failed to batch approve and stake with signature:',
+          error
+        );
+        throw error;
+      }
+    },
+    [signTypedData]
+  );
+
   return {
     createProxyWithSignature,
     transferERC20WithSignature,
+    batchApproveAndStakeWithSignature,
   };
 }

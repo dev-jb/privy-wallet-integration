@@ -17,8 +17,11 @@ export function Dashboard() {
   const { switchChain } = useSwitchChain();
   const chainId = useChainId();
   const { connector } = useAccount();
-  const { createProxyWithSignature, transferERC20WithSignature } =
-    useEIP712Signing();
+  const {
+    createProxyWithSignature,
+    transferERC20WithSignature,
+    batchApproveAndStakeWithSignature,
+  } = useEIP712Signing();
   const { proxyAddress, refreshProxyStatus, clearProxyFromSession } =
     useProxySession();
   const {
@@ -54,6 +57,13 @@ export function Dashboard() {
   const [erc20Amount, setErc20Amount] = useState('');
   const [isTransferringERC20, setIsTransferringERC20] = useState(false);
   const [erc20TxHash, setErc20TxHash] = useState('');
+
+  // State for batch approve and stake modal
+  const [showBatchStakeModal, setShowBatchStakeModal] = useState(false);
+  const [stakingContractAddress, setStakingContractAddress] = useState('');
+  const [stakeAmount, setStakeAmount] = useState('');
+  const [isBatchStaking, setIsBatchStaking] = useState(false);
+  const [batchStakeTxHash, setBatchStakeTxHash] = useState('');
 
   // Get token address from environment
   const tokenAddress = process.env.REACT_APP_ERC20_TOKEN_ADDRESS || '';
@@ -512,6 +522,72 @@ export function Dashboard() {
     }
   };
 
+  // Function to batch approve and stake using EIP-712 signing
+  const handleBatchApproveAndStake = async () => {
+    console.log('Batch Approve and Stake button clicked');
+    console.log('proxyAddress:', proxyAddress);
+    console.log('tokenAddress:', tokenAddress);
+    console.log('stakingContractAddress:', stakingContractAddress);
+    console.log('stakeAmount:', stakeAmount);
+
+    if (!proxyAddress || !stakeAmount) {
+      alert('Please fill in all required fields');
+      return;
+    }
+
+    if (!tokenAddress) {
+      alert(
+        'Token address not configured. Please set REACT_APP_ERC20_TOKEN_ADDRESS environment variable.'
+      );
+      return;
+    }
+
+    if (!selectedWallet) {
+      alert('Please select a wallet first');
+      return;
+    }
+
+    setIsBatchStaking(true);
+
+    try {
+      console.log('Executing batch approve and stake...');
+
+      // For now, we'll use a placeholder verifying contract address
+      // In a real implementation, this would be the actual proxy address
+      const verifyingContract = proxyAddress;
+
+      const result = await batchApproveAndStakeWithSignature(
+        proxyAddress,
+        selectedWallet.address,
+        tokenAddress,
+        stakingContractAddress,
+        stakeAmount,
+        verifyingContract,
+        selectedWallet
+      );
+
+      if (result.success) {
+        setBatchStakeTxHash(result.transactionHash);
+        alert(
+          `Batch approve and stake successful! Transaction: ${result.transactionHash}`
+        );
+        setShowBatchStakeModal(false);
+        // Reset form
+        setStakingContractAddress('');
+        setStakeAmount('');
+      } else {
+        throw new Error(
+          result.message || 'Failed to execute batch approve and stake'
+        );
+      }
+    } catch (error) {
+      console.error('Failed to batch approve and stake:', error);
+      alert('Failed to batch approve and stake: ' + (error as Error).message);
+    } finally {
+      setIsBatchStaking(false);
+    }
+  };
+
   return (
     <div className="dashboard-container">
       <div className="dashboard-header">
@@ -742,6 +818,25 @@ export function Dashboard() {
                     }
                   >
                     Transfer ERC20
+                  </button>
+                  <button
+                    className="action-button"
+                    onClick={() => {
+                      console.log(
+                        'Batch Approve and Stake button clicked, proxyInfo:',
+                        proxyInfo
+                      );
+                      setShowBatchStakeModal(true);
+                    }}
+                    disabled={!proxyInfo?.isDeployed}
+                    title={
+                      !proxyInfo?.isDeployed
+                        ? 'Proxy not deployed yet'
+                        : 'Batch approve and stake tokens'
+                    }
+                    style={{ backgroundColor: '#28a745', marginLeft: '10px' }}
+                  >
+                    Batch Approve & Stake
                   </button>
                 </div>
               </div>
@@ -987,6 +1082,105 @@ export function Dashboard() {
         </div>
       )}
 
+      {/* Batch Approve and Stake Modal */}
+      {showBatchStakeModal && (
+        <div className="modal-overlay">
+          <div className="modal">
+            <div className="modal-header">
+              <h2>Batch Approve & Stake</h2>
+              <button
+                className="close-button"
+                onClick={() => setShowBatchStakeModal(false)}
+              >
+                ×
+              </button>
+            </div>
+            <div className="modal-content">
+              <div className="input-group">
+                <label>Token Contract Address</label>
+                <div className="token-address-display">
+                  <span className="token-address-value">
+                    {tokenAddress || 'Not configured'}
+                  </span>
+                  <small className="token-address-note">
+                    Configured via environment variable
+                  </small>
+                </div>
+              </div>
+              <div className="input-group">
+                <label htmlFor="staking-contract">
+                  Staking Contract Address (Optional)
+                </label>
+                <input
+                  id="staking-contract"
+                  type="text"
+                  placeholder="0x... (leave empty to use default from backend)"
+                  value={stakingContractAddress}
+                  onChange={(e) => setStakingContractAddress(e.target.value)}
+                  className="modal-input"
+                />
+                <small className="input-note">
+                  If not provided, the backend will use the default staking
+                  contract address
+                </small>
+              </div>
+              <div className="input-group">
+                <label htmlFor="stake-amount">Amount to Stake</label>
+                <input
+                  id="stake-amount"
+                  type="number"
+                  step="0.000001"
+                  placeholder="100"
+                  value={stakeAmount}
+                  onChange={(e) => setStakeAmount(e.target.value)}
+                  className="modal-input"
+                />
+              </div>
+              <div className="proxy-info-small">
+                <h4>Proxy Wallet Info</h4>
+                <p>
+                  <strong>Proxy Address:</strong>{' '}
+                  {formatAddress(proxyAddress || '')}
+                </p>
+                <p>
+                  <strong>Owner:</strong>{' '}
+                  {formatAddress(selectedWallet?.address || '')}
+                </p>
+              </div>
+              <div className="gas-info">
+                <h4>⚠️ Important Notes</h4>
+                <p>
+                  <strong>
+                    This will batch approve and stake in one transaction
+                  </strong>{' '}
+                  - you'll sign a message for both operations.
+                </p>
+                <p>
+                  The backend will execute both the approval and staking on your
+                  behalf using the signed message.
+                </p>
+              </div>
+              <div className="modal-actions">
+                <button
+                  className="cancel-button"
+                  onClick={() => setShowBatchStakeModal(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="send-button"
+                  onClick={handleBatchApproveAndStake}
+                  disabled={isBatchStaking || !stakeAmount}
+                  style={{ backgroundColor: '#28a745' }}
+                >
+                  {isBatchStaking ? 'Staking...' : 'Approve & Stake'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ERC20 Transaction Hash Display */}
       {erc20TxHash && (
         <div className="info-card">
@@ -1006,6 +1200,34 @@ export function Dashboard() {
           </div>
           <a
             href={`https://explorer.hyperliquid.xyz/tx/${erc20TxHash}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="view-on-etherscan"
+          >
+            View on Hyperliquid Explorer ↗
+          </a>
+        </div>
+      )}
+
+      {/* Batch Stake Transaction Hash Display */}
+      {batchStakeTxHash && (
+        <div className="info-card">
+          <h2>Latest Batch Approve & Stake</h2>
+          <div className="tx-hash">
+            <span className="label">Transaction Hash:</span>
+            <div className="hash-container">
+              <span className="value">{batchStakeTxHash}</span>
+              <button
+                onClick={() => copyToClipboard(batchStakeTxHash)}
+                className="copy-button"
+                title="Copy transaction hash"
+              >
+                📋
+              </button>
+            </div>
+          </div>
+          <a
+            href={`https://explorer.hyperliquid.xyz/tx/${batchStakeTxHash}`}
             target="_blank"
             rel="noopener noreferrer"
             className="view-on-etherscan"

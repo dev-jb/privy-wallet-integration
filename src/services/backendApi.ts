@@ -57,6 +57,48 @@ export interface TransferERC20Response {
   message: string;
 }
 
+export interface BatchApproveAndStakeRequest {
+  proxyAddress: string;
+  owner: string;
+  ownerSignature: string;
+  tokenAddress: string;
+  stakingContractAddress?: string; // Optional - will use env variable if not provided
+  amount: string;
+}
+
+export interface GetApproveAndStakeHashRequest {
+  proxyAddress: string;
+  tokenAddress: string;
+  stakingContractAddress?: string; // Optional - will use env variable if not provided
+  amount: string;
+}
+
+export interface GetApproveAndStakeHashResponse {
+  success: boolean;
+  data: {
+    transactionHash: string;
+    txData: {
+      to: string;
+      value: string;
+      data: string;
+      operation: number;
+      safeTxGas: string;
+      baseGas: string;
+      gasPrice: string;
+      gasToken: string;
+      refundReceiver: string;
+      nonce: string;
+    };
+  };
+  message: string;
+}
+
+export interface BatchApproveAndStakeResponse {
+  success: boolean;
+  transactionHash: string;
+  message: string;
+}
+
 export interface ProxyInfo {
   address: string;
   balance: string;
@@ -156,6 +198,30 @@ class BackendApiService {
       success: boolean;
       data: { balance: string; formatted: string };
     }>(`/proxy/balance-erc20/${proxyAddress}/${tokenAddress}`);
+  }
+
+  async getApproveAndStakeHash(
+    data: GetApproveAndStakeHashRequest
+  ): Promise<GetApproveAndStakeHashResponse> {
+    return this.makeRequest<GetApproveAndStakeHashResponse>(
+      '/proxy/get-approve-and-stake-hash',
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }
+    );
+  }
+
+  async batchApproveAndStake(
+    data: BatchApproveAndStakeRequest
+  ): Promise<BatchApproveAndStakeResponse> {
+    return this.makeRequest<BatchApproveAndStakeResponse>(
+      '/proxy/batch-approve-and-stake',
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }
+    );
   }
 }
 
