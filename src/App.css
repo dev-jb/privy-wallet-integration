@@ -309,6 +309,15 @@ body {
   transform: none;
 }
 
+.switch-network-button.active {
+  background: #28a745;
+  box-shadow: 0 0 0 2px rgba(40, 167, 69, 0.3);
+}
+
+.switch-network-button.active:hover {
+  background: #218838;
+}
+
 .switching-indicator {
   font-size: 12px;
   color: #007bff;
@@ -1110,4 +1119,210 @@ select.modal-input:focus {
   border-top: 2px solid #007bff;
   border-radius: 50%;
   animation: spin 1s linear infinite;
+}
+
+/* Transaction Status Modal */
+.status-loading {
+  padding: 20px 0;
+}
+
+.status-loading .spinner {
+  width: 40px;
+  height: 40px;
+  border: 4px solid #f3f3f3;
+  border-top: 4px solid #007bff;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+  margin: 0 auto 16px;
+}
+
+.status-subtitle {
+  color: #666;
+  font-size: 14px;
+  margin-top: 8px;
+}
+
+.status-success {
+  padding: 20px 0;
+}
+
+.success-icon {
+  font-size: 48px;
+  margin-bottom: 16px;
+}
+
+.tx-hash {
+  background: #f8f9fa;
+  padding: 12px;
+  border-radius: 8px;
+  margin: 16px 0;
+}
+
+.tx-hash code {
+  font-family: monospace;
+  font-size: 14px;
+  color: #333;
+}
+
+.explorer-link {
+  display: inline-block;
+  color: #007bff;
+  text-decoration: none;
+  font-weight: 500;
+  margin-top: 12px;
+}
+
+.explorer-link:hover {
+  text-decoration: underline;
+}
+
+.status-error {
+  padding: 20px 0;
+}
+
+.error-icon {
+  font-size: 48px;
+  margin-bottom: 16px;
+}
+
+.error-message {
+  background: #fff5f5;
+  border: 1px solid #fed7d7;
+  color: #c53030;
+  padding: 12px;
+  border-radius: 8px;
+  margin: 16px 0;
+  font-size: 14px;
+}
+
+.retry-button {
+  background: #007bff;
+  color: white;
+  border: none;
+  padding: 10px 20px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-weight: 500;
+  margin-top: 12px;
+}
+
+.retry-button:hover {
+  background: #0056b3;
+}
+
+/* Rate Limit Warning */
+.rate-limit-warning {
+  background: #fff3cd;
+  border: 1px solid #ffeaa7;
+  border-radius: 12px;
+  margin: 16px 0;
+  box-shadow: 0 4px 12px rgba(255, 193, 7, 0.15);
+}
+
+.warning-header {
+  display: flex;
+  align-items: center;
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid #ffeaa7;
+}
+
+.warning-icon {
+  font-size: 20px;
+  margin-right: 12px;
+}
+
+.warning-header h4 {
+  flex: 1;
+  margin: 0;
+  color: #856404;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.dismiss-button {
+  background: none;
+  border: none;
+  font-size: 20px;
+  color: #856404;
+  cursor: pointer;
+  padding: 0;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  transition: background-color 0.2s ease;
+}
+
+.dismiss-button:hover {
+  background: rgba(133, 100, 4, 0.1);
+}
+
+.warning-content {
+  padding: 16px 20px 20px;
+}
+
+.warning-content p {
+  margin: 0 0 16px;
+  color: #856404;
+  line-height: 1.5;
+}
+
+.warning-solutions h5 {
+  margin: 0 0 8px;
+  color: #856404;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.warning-solutions ul {
+  margin: 0 0 16px;
+  padding-left: 20px;
+  color: #856404;
+}
+
+.warning-solutions li {
+  margin: 4px 0;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.warning-actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.switch-network-btn {
+  background: #007bff;
+  color: white;
+  border: none;
+  padding: 10px 16px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.switch-network-btn:hover {
+  background: #0056b3;
+  transform: translateY(-1px);
+}
+
+.dismiss-btn {
+  background: transparent;
+  color: #856404;
+  border: 1px solid #856404;
+  padding: 10px 16px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.dismiss-btn:hover {
+  background: rgba(133, 100, 4, 0.1);
 }

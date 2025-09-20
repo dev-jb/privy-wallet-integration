@@ -14,11 +14,12 @@
     "@types/node": "^16.18.126",
     "@types/react": "^19.1.12",
     "@types/react-dom": "^19.1.9",
+    "permissionless": "^0.2.57",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
     "react-scripts": "5.0.1",
     "typescript": "^5.9.2",
-    "viem": "^2.37.5",
+    "viem": "^2.37.6",
     "wagmi": "^2.16.9",
     "web-vitals": "^2.1.4"
   },

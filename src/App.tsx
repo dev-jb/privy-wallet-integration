@@ -1,5 +1,6 @@
 import React from 'react';
 import { PrivyProvider } from '@privy-io/react-auth';
+import { SmartWalletsProvider } from '@privy-io/react-auth/smart-wallets';
 import { WagmiProvider } from '@privy-io/wagmi';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createConfig, http } from 'wagmi';
@@ -10,66 +11,120 @@ import './App.css';
 // Create a client for React Query
 const queryClient = new QueryClient();
 
-// Define Hyperliquid chains
-const hyperliquidMainnet = defineChain({
-  id: 999,
-  name: 'Hyperliquid',
-  network: 'hyperliquid',
+// Define supported chains
+const sepoliaTestnet = defineChain({
+  id: 11155111,
+  name: 'Sepolia',
+  network: 'sepolia',
   nativeCurrency: {
     decimals: 18,
-    name: 'HYPE',
-    symbol: 'HYPE',
+    name: 'Ethereum',
+    symbol: 'ETH',
   },
   rpcUrls: {
     default: {
-      http: ['https://api.hyperliquid.xyz'],
+      http: ['https://eth-sepolia.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8'],
     },
     public: {
-      http: ['https://api.hyperliquid.xyz'],
+      http: ['https://eth-sepolia.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8'],
     },
   },
   blockExplorers: {
     default: {
-      name: 'Hyperliquid Explorer',
-      url: 'https://explorer.hyperliquid.xyz',
+      name: 'Etherscan',
+      url: 'https://sepolia.etherscan.io',
+    },
+  },
+  testnet: true,
+});
+
+const gnosisMainnet = defineChain({
+  id: 100,
+  name: 'Gnosis',
+  network: 'gnosis',
+  nativeCurrency: {
+    decimals: 18,
+    name: 'Gnosis',
+    symbol: 'XDAI',
+  },
+  rpcUrls: {
+    default: {
+      http: ['https://rpc.gnosischain.com'],
+    },
+    public: {
+      http: ['https://rpc.gnosischain.com'],
+    },
+  },
+  blockExplorers: {
+    default: {
+      name: 'Gnosis Explorer',
+      url: 'https://gnosisscan.io',
     },
   },
   testnet: false,
 });
 
-const hyperliquidTestnet = defineChain({
-  id: 998,
-  name: 'Hyperliquid Testnet',
-  network: 'hyperliquid-testnet',
+const gnosisTestnet = defineChain({
+  id: 10200,
+  name: 'Gnosis Testnet',
+  network: 'gnosis-testnet',
   nativeCurrency: {
     decimals: 18,
-    name: 'HYPE',
-    symbol: 'HYPE',
+    name: 'Gnosis Testnet',
+    symbol: 'XDAI',
   },
   rpcUrls: {
     default: {
-      http: ['https://rpc.hyperliquid-testnet.xyz/evm'],
+      http: ['https://rpc.chiado.gnosis.gateway.fm'],
     },
     public: {
-      http: ['https://rpc.hyperliquid-testnet.xyz/evm'],
+      http: ['https://rpc.chiado.gnosis.gateway.fm'],
     },
   },
   blockExplorers: {
     default: {
-      name: 'Hyperliquid Testnet Explorer',
-      url: 'https://explorer.hyperliquid-testnet.xyz',
+      name: 'Gnosis Testnet Explorer',
+      url: 'https://gnosis-chiado.blockscout.com',
+    },
+  },
+  testnet: true,
+});
+
+const baseSepolia = defineChain({
+  id: 84532,
+  name: 'Base Sepolia',
+  network: 'base-sepolia',
+  nativeCurrency: {
+    decimals: 18,
+    name: 'Ethereum',
+    symbol: 'ETH',
+  },
+  rpcUrls: {
+    default: {
+      http: ['https://base-sepolia.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8'],
+    },
+    public: {
+      http: ['https://base-sepolia.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8'],
+    },
+  },
+  blockExplorers: {
+    default: {
+      name: 'BaseScan',
+      url: 'https://sepolia.basescan.org',
     },
   },
   testnet: true,
 });
 
 const config = createConfig({
-  chains: [hyperliquidTestnet, hyperliquidMainnet], // Testnet first as default
+  chains: [sepoliaTestnet, baseSepolia, gnosisTestnet, gnosisMainnet], // Base Sepolia first as default
   transports: {
-    [hyperliquidTestnet.id]: http(),
-    [hyperliquidMainnet.id]: http(),
+    [sepoliaTestnet.id]: http(),
+    [baseSepolia.id]: http(),
+    [gnosisTestnet.id]: http(),
+    [gnosisMainnet.id]: http(),
   },
-  // Force the default chain to be Hyperliquid testnet
+  // Force the default chain to be Sepolia testnet
   ssr: false,
 });
 
@@ -96,19 +151,41 @@ function App() {
             connectionOptions: 'all',
           },
         },
-        // Set default chain to Hyperliquid Testnet
-        defaultChain: hyperliquidTestnet,
+        // Set default chain to Base Sepolia
+        defaultChain: baseSepolia,
         // Configure supported chains
-        supportedChains: [hyperliquidTestnet, hyperliquidMainnet],
+        supportedChains: [
+          sepoliaTestnet,
+          baseSepolia,
+          gnosisTestnet,
+          gnosisMainnet,
+        ],
       }}
     >
-      <QueryClientProvider client={queryClient}>
-        <WagmiProvider config={config}>
-          <div className="App">
-            <AuthApp />
-          </div>
-        </WagmiProvider>
-      </QueryClientProvider>
+      <SmartWalletsProvider
+        config={{
+          paymasterContext: {
+            mode: 'SPONSORED',
+            calculateGasLimits: true,
+            expiryDuration: 600, // Increase timeout to 10 minutes
+            sponsorshipInfo: {
+              webhookData: {},
+              smartAccountInfo: {
+                name: 'BICONOMY',
+                version: '2.0.0',
+              },
+            },
+          },
+        }}
+      >
+        <QueryClientProvider client={queryClient}>
+          <WagmiProvider config={config}>
+            <div className="App">
+              <AuthApp />
+            </div>
+          </WagmiProvider>
+        </QueryClientProvider>
+      </SmartWalletsProvider>
     </PrivyProvider>
   );
 }

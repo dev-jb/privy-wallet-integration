@@ -1,93 +1,76 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { usePrivy } from '@privy-io/react-auth';
 import { useWallets } from '@privy-io/react-auth';
-import { useSendTransaction } from '@privy-io/react-auth';
 import { useCreateWallet } from '@privy-io/react-auth';
 import { useSwitchChain, useChainId, useAccount, useBalance } from 'wagmi';
-import { useEIP712Signing } from '../hooks/useEIP712Signing';
-import { useProxySession } from '../hooks/useProxySession';
-import { useProxyBalance } from '../hooks/useProxyBalance';
-import { backendApi } from '../services/backendApi';
+import { useSmartWallet } from '../hooks/useSmartWallet';
+import { useSmartWalletTransactions } from '../hooks/useSmartWalletTransactions';
+import { useTransactionStatus } from '../hooks/useTransactionStatus';
 
 export function Dashboard() {
   const { user, logout, ready } = usePrivy();
   const { wallets } = useWallets();
-  const { sendTransaction } = useSendTransaction();
   const { createWallet } = useCreateWallet();
   const { switchChain } = useSwitchChain();
   const chainId = useChainId();
   const { connector } = useAccount();
-  const { createProxyWithSignature, transferERC20WithSignature } =
-    useEIP712Signing();
-  const { proxyAddress, refreshProxyStatus, clearProxyFromSession } =
-    useProxySession();
   const {
-    balance: tokenBalance,
-    nativeBalance,
-    isLoading: isBalanceLoading,
-    error: balanceError,
-    refetch: refetchBalance,
-  } = useProxyBalance(proxyAddress);
+    smartWallet,
+    smartWalletInfo,
+    isLoading: isSmartWalletLoading,
+    error: smartWalletError,
+    balance: smartWalletBalance,
+    refresh: refreshSmartWallet,
+  } = useSmartWallet();
+  const {
+    executeTransaction,
+    executeBatchTransactions,
+    executeERC20Transfer,
+    isExecuting,
+    lastTxHash,
+    error: transactionError,
+    clearError,
+    clearLastTxHash,
+  } = useSmartWalletTransactions();
+
+  const txStatus = useTransactionStatus();
 
   // State for send token modal
   const [showSendModal, setShowSendModal] = useState(false);
   const [recipientAddress, setRecipientAddress] = useState('');
   const [amount, setAmount] = useState('');
-  const [selectedWalletIndex, setSelectedWalletIndex] = useState(0);
-  const [isSending, setIsSending] = useState(false);
-  const [txHash, setTxHash] = useState('');
   const [isSwitchingNetwork, setIsSwitchingNetwork] = useState(false);
 
   // State for smart wallet creation
   const [isCreatingWallet, setIsCreatingWallet] = useState(false);
   const [walletCreationError, setWalletCreationError] = useState('');
 
-  // State for proxy wallet management
-  const [isCreatingProxy, setIsCreatingProxy] = useState(false);
-  const [isLoadingProxyInfo, setIsLoadingProxyInfo] = useState(false);
-  const [proxyCreationError, setProxyCreationError] = useState('');
-  const [proxyInfo, setProxyInfo] = useState<any>(null);
-
   // State for ERC20 transfer modal
   const [showERC20Modal, setShowERC20Modal] = useState(false);
   const [erc20Recipient, setErc20Recipient] = useState('');
   const [erc20Amount, setErc20Amount] = useState('');
-  const [isTransferringERC20, setIsTransferringERC20] = useState(false);
-  const [erc20TxHash, setErc20TxHash] = useState('');
+
+  // State for batch transaction modal
+  const [showBatchModal, setShowBatchModal] = useState(false);
+  const [batchTransactions, setBatchTransactions] = useState<
+    Array<{
+      to: string;
+      value: string;
+      data: string;
+      description: string;
+    }>
+  >([{ to: '', value: '', data: '', description: '' }]);
 
   // Get token address from environment
   const tokenAddress = process.env.REACT_APP_ERC20_TOKEN_ADDRESS || '';
 
-  // Get the selected wallet from Privy's wallet system
-  const selectedWallet = wallets[selectedWalletIndex];
-
-  // Function to refresh proxy info
-  const refreshProxyInfo = async (address: string) => {
-    try {
-      const info = await backendApi.getProxyInfo(address);
-      if (info.success && info.data) {
-        setProxyInfo({
-          address: info.data.address,
-          owner: info.data.owners?.[0] || '',
-          isDeployed: info.data.deployed || false,
-          balance: info.data.balance || '0',
-        });
-      }
-    } catch (error) {
-      console.error('Failed to refresh proxy info:', error);
-    }
-  };
-
-  // Auto-refresh proxy info when proxy wallet is loaded
+  // Auto-refresh smart wallet info when wallet changes
   useEffect(() => {
-    if (proxyAddress) {
-      console.log(
-        '🔄 Auto-refreshing proxy info for loaded proxy wallet:',
-        proxyAddress
-      );
-      refreshProxyInfo(proxyAddress);
+    if (smartWallet?.address) {
+      console.log('🔄 Smart wallet detected:', smartWallet.address);
+      refreshSmartWallet();
     }
-  }, [proxyAddress]);
+  }, [smartWallet?.address, refreshSmartWallet]);
 
   const formatAddress = (address: string | undefined) => {
     if (!address) return 'N/A';
@@ -99,41 +82,133 @@ export function Dashboard() {
     // You could add a toast notification here
   };
 
-  const switchToHyperliquid = useCallback(async () => {
+  const switchToSepolia = useCallback(async () => {
     setIsSwitchingNetwork(true);
     try {
-      // First try to switch to the existing chain
-      await switchChain({ chainId: 998 }); // Hyperliquid testnet
+      // First try to switch to Sepolia testnet
+      await switchChain({ chainId: 11155111 }); // Sepolia testnet
     } catch (error) {
-      console.error('Failed to switch to Hyperliquid:', error);
+      console.error('Failed to switch to Sepolia:', error);
 
       // If switching fails, try to add the network first
       try {
         if (connector && 'addChain' in connector) {
           await (connector as any).addChain({
-            chainId: 998,
-            name: 'Hyperliquid Testnet',
+            chainId: 11155111,
+            name: 'Sepolia',
             nativeCurrency: {
-              name: 'HYPE',
-              symbol: 'HYPE',
+              name: 'Ethereum',
+              symbol: 'ETH',
               decimals: 18,
             },
             rpcUrls: {
-              default: { http: ['https://rpc.hyperliquid-testnet.xyz'] },
+              default: { http: ['https://rpc.sepolia.org'] },
             },
             blockExplorers: {
               default: {
-                name: 'Hyperliquid Explorer',
-                url: 'https://explorer.hyperliquid.xyz',
+                name: 'Etherscan',
+                url: 'https://sepolia.etherscan.io',
               },
             },
           });
 
           // Then try to switch again
-          await switchChain({ chainId: 998 });
+          await switchChain({ chainId: 11155111 });
         }
       } catch (addError) {
-        console.error('Failed to add Hyperliquid network:', addError);
+        console.error('Failed to add Sepolia network:', addError);
+      }
+    } finally {
+      setIsSwitchingNetwork(false);
+    }
+  }, [switchChain, connector]);
+
+  const switchToBaseSepolia = useCallback(async () => {
+    setIsSwitchingNetwork(true);
+    try {
+      // First try to switch to Base Sepolia
+      await switchChain({ chainId: 84532 }); // Base Sepolia
+    } catch (error) {
+      console.error('Failed to switch to Base Sepolia:', error);
+
+      // If switching fails, try to add the network first
+      try {
+        if (connector && 'addChain' in connector) {
+          await (connector as any).addChain({
+            chainId: 84532,
+            name: 'Base Sepolia',
+            nativeCurrency: {
+              name: 'Ethereum',
+              symbol: 'ETH',
+              decimals: 18,
+            },
+            rpcUrls: {
+              default: {
+                http: [
+                  'https://base-sepolia.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8',
+                ],
+              },
+            },
+            blockExplorers: {
+              default: {
+                name: 'BaseScan',
+                url: 'https://sepolia.basescan.org',
+              },
+            },
+          });
+
+          // Then try to switch again
+          console.log(
+            '🔄 Attempting to switch to Base Sepolia after adding network...'
+          );
+          await switchChain({ chainId: 84532 });
+          console.log(
+            '✅ Successfully switched to Base Sepolia after adding network'
+          );
+        }
+      } catch (addError) {
+        console.error('❌ Failed to add Base Sepolia network:', addError);
+      }
+    } finally {
+      setIsSwitchingNetwork(false);
+    }
+  }, [switchChain, connector]);
+
+  const switchToGnosis = useCallback(async () => {
+    setIsSwitchingNetwork(true);
+    try {
+      // First try to switch to Gnosis testnet
+      await switchChain({ chainId: 10200 }); // Gnosis testnet
+    } catch (error) {
+      console.error('Failed to switch to Gnosis:', error);
+
+      // If switching fails, try to add the network first
+      try {
+        if (connector && 'addChain' in connector) {
+          await (connector as any).addChain({
+            chainId: 10200,
+            name: 'Gnosis Testnet',
+            nativeCurrency: {
+              name: 'XDAI',
+              symbol: 'XDAI',
+              decimals: 18,
+            },
+            rpcUrls: {
+              default: { http: ['https://rpc.chiado.gnosis.gateway.fm'] },
+            },
+            blockExplorers: {
+              default: {
+                name: 'Gnosis Testnet Explorer',
+                url: 'https://gnosis-chiado.blockscout.com',
+              },
+            },
+          });
+
+          // Then try to switch again
+          await switchChain({ chainId: 10200 });
+        }
+      } catch (addError) {
+        console.error('Failed to add Gnosis network:', addError);
       }
     } finally {
       setIsSwitchingNetwork(false);
@@ -142,34 +217,38 @@ export function Dashboard() {
 
   const getNetworkName = (chainId: number) => {
     switch (chainId) {
-      case 999:
-        return 'Hyperliquid';
-      case 998:
-        return 'Hyperliquid Testnet';
       case 1:
         return 'Ethereum';
+      case 11155111:
+        return 'Sepolia Testnet';
+      case 84532:
+        return 'Base Sepolia';
+      case 100:
+        return 'Gnosis';
+      case 10200:
+        return 'Gnosis Testnet';
       default:
         return `Chain ${chainId}`;
     }
   };
 
-  // Automatically switch to Hyperliquid testnet when component mounts
+  // Automatically switch to Base Sepolia when component mounts
   useEffect(() => {
     const autoSwitchToTestnet = async () => {
-      if (chainId && chainId !== 998) {
+      if (chainId && chainId !== 11155111) {
         setIsSwitchingNetwork(true);
         try {
-          console.log('Auto-switching to Hyperliquid testnet...');
+          console.log('Auto-switching to Sepolia...');
           console.log('Current chainId:', chainId);
-          console.log('Target chainId: 998');
-          await switchChain({ chainId: 998 });
+          console.log('Target chainId: 11155111');
+          await switchChain({ chainId: 11155111 });
         } catch (error) {
-          console.error('Failed to auto-switch to Hyperliquid testnet:', error);
+          console.error('Failed to auto-switch to Base Sepolia:', error);
         } finally {
           setIsSwitchingNetwork(false);
         }
-      } else if (chainId === 998) {
-        console.log('✅ Already on Hyperliquid Testnet (Chain ID: 998)');
+      } else if (chainId === 11155111) {
+        console.log('✅ Already on  Sepolia (Chain ID: 11155111)');
       }
     };
 
@@ -185,13 +264,20 @@ export function Dashboard() {
     };
   }, [chainId, switchChain]);
 
-  // Additional effect to force network switch whenever chainId changes
+  // Additional effect to force network switch for unsupported networks only
   useEffect(() => {
-    if (chainId && chainId !== 998) {
-      console.log(`Current chain ID: ${chainId}, forcing switch to 998...`);
-      switchToHyperliquid();
+    if (
+      chainId &&
+      chainId !== 11155111 &&
+      chainId !== 84532 &&
+      chainId !== 10200
+    ) {
+      console.log(
+        `Current chain ID: ${chainId} is unsupported, switching to Base Sepolia...`
+      );
+      switchToBaseSepolia();
     }
-  }, [chainId, switchToHyperliquid]);
+  }, [chainId, switchToBaseSepolia]);
 
   // Show loading state while wallet is not ready
   if (!ready) {
@@ -217,15 +303,28 @@ export function Dashboard() {
   const WalletBalance = ({ address }: { address: string }) => {
     console.log('WalletBalance - Current chainId:', chainId);
     console.log('WalletBalance - Address:', address);
-    console.log('WalletBalance - Will fetch balance:', chainId === 998);
+    console.log(
+      'WalletBalance - Will fetch balance:',
+      chainId === 11155111 || chainId === 84532 || chainId === 10200
+    );
 
     const {
       data: balance,
       isLoading,
       refetch,
     } = useBalance({
-      address: chainId === 998 ? (address as `0x${string}`) : undefined,
-      chainId: 998, // Force Hyperliquid Testnet
+      address:
+        chainId === 11155111 || chainId === 84532 || chainId === 10200
+          ? (address as `0x${string}`)
+          : undefined,
+      chainId:
+        chainId === 11155111
+          ? 11155111
+          : chainId === 84532
+          ? 84532
+          : chainId === 10200
+          ? 10200
+          : undefined,
     });
 
     console.log('WalletBalance - Balance data:', balance);
@@ -243,19 +342,26 @@ export function Dashboard() {
       return `${whole.toString()}.${fractional}`;
     };
 
+    const getTokenSymbol = () => {
+      if (chainId === 11155111) return 'ETH';
+      if (chainId === 84532) return 'ETH';
+      if (chainId === 10200) return 'XDAI';
+      return 'ETH';
+    };
+
     return (
       <div className="wallet-balance">
         <span className="balance-label">Balance:</span>
         <span className="balance-value">
-          {chainId !== 998 ? (
+          {chainId !== 11155111 && chainId !== 10200 ? (
             <span className="network-warning">
-              Switch to Hyperliquid Testnet
+              Switch to Sepolia or Gnosis Testnet
             </span>
           ) : isLoading ? (
             <span className="loading">Loading...</span>
           ) : (
             `${formatBalance(balance?.value, balance?.decimals || 18)} ${
-              balance?.symbol || 'HYPE'
+              balance?.symbol || getTokenSymbol()
             }`
           )}
         </span>
@@ -263,7 +369,7 @@ export function Dashboard() {
           onClick={() => refetch()}
           className="refresh-balance-button"
           title="Refresh balance"
-          disabled={isLoading || chainId !== 998}
+          disabled={isLoading || (chainId !== 11155111 && chainId !== 10200)}
         >
           🔄
         </button>
@@ -272,51 +378,52 @@ export function Dashboard() {
   };
 
   const handleSendToken = async () => {
-    if (!recipientAddress || !amount || !selectedWallet) return;
+    if (!recipientAddress || !amount || !smartWallet) return;
 
-    setIsSending(true);
     try {
-      // Ensure we're on Hyperliquid testnet before sending
-      if (chainId !== 998) {
-        console.log('Switching to Hyperliquid testnet before transaction...');
-        await switchChain({ chainId: 998 });
+      // Ensure we're on a supported testnet before sending
+      if (chainId !== 11155111 && chainId !== 10200) {
+        console.log('Switching to Sepolia testnet before transaction...');
+        await switchChain({ chainId: 11155111 });
         // Wait a moment for the network switch to complete
         await new Promise((resolve) => setTimeout(resolve, 1000));
       }
 
-      // Convert amount to wei (HYPE has 18 decimals like ETH)
-      const amountInWei = (parseFloat(amount) * Math.pow(10, 18)).toString();
+      console.log(`Sending from smart wallet: ${smartWallet.address}`);
 
-      console.log(
-        `Sending from wallet: ${selectedWallet.address} (${selectedWallet.walletClientType})`
+      const tokenName = chainId === 10200 ? 'XDAI' : 'ETH';
+
+      await executeTransaction(
+        {
+          to: recipientAddress,
+          value: amount,
+          data: '0x',
+          description: `Send ${amount} ${tokenName} to ${recipientAddress}`,
+        },
+        (txHash) => {
+          console.log('Transaction successful:', txHash);
+          setRecipientAddress('');
+          setAmount('');
+          setShowSendModal(false);
+        },
+        (error) => {
+          console.error('Transaction failed:', error);
+          alert('Transaction failed: ' + error);
+        }
       );
-
-      const tx = await sendTransaction({
-        to: recipientAddress,
-        value: amountInWei,
-        data: '0x', // Empty data for simple HYPE transfer
-        gasPrice: '0', // Use HYPE for gas instead of ETH
-      });
-
-      setTxHash(tx.hash);
-      setRecipientAddress('');
-      setAmount('');
-      setShowSendModal(false);
     } catch (error) {
       console.error('Send transaction failed:', error);
       alert('Transaction failed: ' + (error as Error).message);
-    } finally {
-      setIsSending(false);
     }
   };
 
-  // Function to create a smart wallet optimized for Hyperliquid
-  const handleCreateHyperliquidWallet = async () => {
+  // Function to create a smart wallet
+  const handleCreateSmartWallet = async () => {
     setIsCreatingWallet(true);
     setWalletCreationError('');
 
     try {
-      console.log('Creating smart wallet for Hyperliquid...');
+      console.log('Creating smart wallet...');
 
       // Create a new smart wallet (will be Ethereum-based but can work on any EVM chain)
       const newWallet = await createWallet({
@@ -326,9 +433,9 @@ export function Dashboard() {
       console.log('Smart wallet created:', newWallet);
       console.log('Wallet chainType:', newWallet.chainType); // This will be "ethereum"
 
-      // Force switch to Hyperliquid testnet after wallet creation
-      console.log('Switching to Hyperliquid testnet...');
-      await switchToHyperliquid();
+      // Force switch to Base Sepolia after wallet creation
+      console.log('Switching to Base Sepolia...');
+      await switchToBaseSepolia();
 
       // Wait a moment for the network switch to complete
       await new Promise((resolve) => setTimeout(resolve, 2000));
@@ -337,13 +444,17 @@ export function Dashboard() {
       const currentChainId = chainId;
       console.log('Current chain ID after switch:', currentChainId);
 
-      if (currentChainId === 998) {
+      if (currentChainId === 11155111) {
         alert(
-          'Smart wallet created and successfully switched to Hyperliquid Testnet!'
+          'Smart wallet created and successfully switched to Sepolia Testnet!'
+        );
+      } else if (currentChainId === 10200) {
+        alert(
+          'Smart wallet created and successfully switched to Gnosis Testnet!'
         );
       } else {
         alert(
-          `Smart wallet created! Note: Network is currently on Chain ID ${currentChainId}. You may need to manually switch to Hyperliquid Testnet.`
+          `Smart wallet created! Note: Network is currently on Chain ID ${currentChainId}. You may need to manually switch to a supported testnet.`
         );
       }
     } catch (error) {
@@ -355,108 +466,9 @@ export function Dashboard() {
     }
   };
 
-  // Function to create a proxy wallet using EIP-712 signing
-  const handleCreateProxyWallet = async () => {
-    if (!selectedWallet) {
-      alert('Please select a wallet first');
-      return;
-    }
-
-    setIsCreatingProxy(true);
-    setProxyCreationError('');
-
-    try {
-      console.log('Creating proxy wallet for:', selectedWallet.address);
-      console.log('Selected wallet object:', selectedWallet);
-
-      // Check if wallet is properly connected
-      if (!selectedWallet || !selectedWallet.address) {
-        throw new Error(
-          'No wallet selected. Please select a wallet and try again.'
-        );
-      }
-
-      // For external wallets, we trust Privy's wallet state
-      // Privy manages the wallet connections, so if the wallet is in the wallets array,
-      // it should be properly connected
-      if (selectedWallet.walletClientType !== 'privy') {
-        console.log('Using external wallet:', selectedWallet.walletClientType);
-        // The wallet connection validation will be handled in the signing function
-      }
-
-      // For now, we'll use a placeholder verifying contract address
-      // In a real implementation, this would be the actual SafeProxyFactory address
-      const verifyingContract = '0x0000000000000000000000000000000000000000';
-
-      const result = await createProxyWithSignature(
-        selectedWallet.address,
-        verifyingContract,
-        selectedWallet
-      );
-
-      if (result.success) {
-        alert(
-          `Proxy wallet created successfully! Address: ${result.proxyAddress}`
-        );
-
-        // Show loader while fetching proxy info
-        setIsLoadingProxyInfo(true);
-
-        // Fetch proxy info
-        try {
-          const info = await backendApi.getProxyInfo(result.proxyAddress);
-          if (info.success && info.data) {
-            // Map backend response to frontend structure
-            setProxyInfo({
-              address: info.data.address,
-              owner: info.data.owners?.[0] || selectedWallet.address,
-              isDeployed: info.data.deployed || false,
-              balance: info.data.balance || '0',
-            });
-          } else {
-            console.warn('Proxy info response was not successful:', info);
-            // Set a default proxy info structure
-            setProxyInfo({
-              address: result.proxyAddress,
-              owner: selectedWallet.address,
-              isDeployed: false,
-              balance: '0',
-            });
-          }
-        } catch (error) {
-          console.error('Failed to fetch proxy info:', error);
-          // Set a default proxy info structure even if the API call fails
-          setProxyInfo({
-            address: result.proxyAddress,
-            owner: selectedWallet.address,
-            isDeployed: false,
-            balance: '0',
-          });
-        } finally {
-          setIsLoadingProxyInfo(false);
-        }
-      } else {
-        throw new Error(result.message || 'Failed to create proxy wallet');
-      }
-    } catch (error) {
-      console.error('Failed to create proxy wallet:', error);
-      setProxyCreationError((error as Error).message);
-      alert('Failed to create proxy wallet: ' + (error as Error).message);
-    } finally {
-      setIsCreatingProxy(false);
-    }
-  };
-
-  // Function to transfer ERC20 tokens using EIP-712 signing
+  // Function to handle ERC20 transfer
   const handleTransferERC20 = async () => {
-    console.log('Transfer ERC20 button clicked');
-    console.log('proxyAddress:', proxyAddress);
-    console.log('tokenAddress:', tokenAddress);
-    console.log('erc20Recipient:', erc20Recipient);
-    console.log('erc20Amount:', erc20Amount);
-    console.log('proxyInfo:', proxyInfo);
-
-    if (!proxyAddress || !erc20Recipient || !erc20Amount) {
+    if (!erc20Recipient || !erc20Amount || !smartWallet) {
       alert('Please fill in all fields');
       return;
     }
@@ -468,47 +480,71 @@ export function Dashboard() {
       return;
     }
 
-    if (!selectedWallet) {
-      alert('Please select a wallet first');
-      return;
-    }
-
-    setIsTransferringERC20(true);
-
     try {
       console.log('Transferring ERC20 tokens...');
 
-      // For now, we'll use a placeholder verifying contract address
-      // In a real implementation, this would be the actual proxy address
-      const verifyingContract = proxyAddress;
-
-      const result = await transferERC20WithSignature(
-        proxyAddress,
-        selectedWallet.address,
+      await executeERC20Transfer(
         tokenAddress,
         erc20Recipient,
         erc20Amount,
-        verifyingContract,
-        selectedWallet
+        (txHash) => {
+          console.log('ERC20 transfer successful:', txHash);
+          setErc20Recipient('');
+          setErc20Amount('');
+          setShowERC20Modal(false);
+        },
+        (error) => {
+          console.error('ERC20 transfer failed:', error);
+          alert('ERC20 transfer failed: ' + error);
+        }
       );
-
-      if (result.success) {
-        setErc20TxHash(result.transactionHash);
-        alert(
-          `ERC20 transfer successful! Transaction: ${result.transactionHash}`
-        );
-        setShowERC20Modal(false);
-        // Reset form
-        setErc20Recipient('');
-        setErc20Amount('');
-      } else {
-        throw new Error(result.message || 'Failed to transfer ERC20 tokens');
-      }
     } catch (error) {
       console.error('Failed to transfer ERC20:', error);
       alert('Failed to transfer ERC20: ' + (error as Error).message);
-    } finally {
-      setIsTransferringERC20(false);
+    }
+  };
+
+  // Function to handle batch transactions
+  const handleBatchTransactions = async () => {
+    if (!smartWallet) {
+      alert('No smart wallet available');
+      return;
+    }
+
+    const validTransactions = batchTransactions.filter(
+      (tx) => tx.to && (tx.value || tx.data !== '0x')
+    );
+
+    if (validTransactions.length === 0) {
+      alert('Please add at least one valid transaction');
+      return;
+    }
+
+    try {
+      console.log('Executing batch transactions...');
+
+      await executeBatchTransactions(
+        {
+          transactions: validTransactions,
+          description: `Batch of ${validTransactions.length} transactions`,
+        },
+        (txHash) => {
+          console.log('Batch transactions successful:', txHash);
+          setBatchTransactions([
+            { to: '', value: '', data: '', description: '' },
+          ]);
+          setShowBatchModal(false);
+        },
+        (error) => {
+          console.error('Batch transactions failed:', error);
+          alert('Batch transactions failed: ' + error);
+        }
+      );
+    } catch (error) {
+      console.error('Failed to execute batch transactions:', error);
+      alert(
+        'Failed to execute batch transactions: ' + (error as Error).message
+      );
     }
   };
 
@@ -521,28 +557,55 @@ export function Dashboard() {
             <span className="network-label">Network:</span>
             <span
               className={`network-name ${
-                chainId === 998 ? 'hyperliquid' : 'other'
+                chainId === 11155111
+                  ? 'sepolia'
+                  : chainId === 10200
+                  ? 'gnosis'
+                  : 'other'
               }`}
             >
               {getNetworkName(chainId)} (ID: {chainId})
             </span>
-            {chainId !== 998 && (
+            <div className="network-switch-buttons">
               <button
-                onClick={switchToHyperliquid}
-                className="switch-network-button"
-                title="Switch to Hyperliquid Testnet"
+                onClick={switchToSepolia}
+                className={`switch-network-button ${
+                  chainId === 11155111 ? 'active' : ''
+                }`}
+                title="Switch to Sepolia Testnet"
                 disabled={isSwitchingNetwork}
               >
-                {isSwitchingNetwork
-                  ? 'Switching...'
-                  : 'Switch to Hyperliquid Testnet'}
+                {isSwitchingNetwork ? 'Switching...' : 'Switch to Sepolia'}
               </button>
-            )}
-            {isSwitchingNetwork && chainId === 998 && (
-              <span className="switching-indicator">
-                Switching to Hyperliquid Testnet...
-              </span>
-            )}
+              <button
+                onClick={switchToBaseSepolia}
+                className={`switch-network-button ${
+                  chainId === 84532 ? 'active' : ''
+                }`}
+                title="Switch to Base Sepolia"
+                disabled={isSwitchingNetwork}
+              >
+                {isSwitchingNetwork ? 'Switching...' : 'Switch to Base Sepolia'}
+              </button>
+              <button
+                onClick={switchToGnosis}
+                className={`switch-network-button ${
+                  chainId === 10200 ? 'active' : ''
+                }`}
+                title="Switch to Gnosis Testnet"
+                disabled={isSwitchingNetwork}
+              >
+                {isSwitchingNetwork ? 'Switching...' : 'Switch to Gnosis'}
+              </button>
+            </div>
+            {isSwitchingNetwork &&
+              (chainId === 11155111 ||
+                chainId === 84532 ||
+                chainId === 10200) && (
+                <span className="switching-indicator">
+                  Switching network...
+                </span>
+              )}
           </div>
           <button onClick={logout} className="logout-button">
             Logout
@@ -609,157 +672,120 @@ export function Dashboard() {
           )}
         </div>
 
-        {/* Proxy Wallet Management */}
+        {/* Smart Wallet Management */}
         <div className="info-card">
-          <h2>Proxy Wallet Management</h2>
-          <div className="proxy-wallet-section">
-            {proxyAddress ? (
-              <div className="proxy-info">
-                <h3>Current Proxy Wallet</h3>
-                <div className="proxy-address">
+          <h2>Smart Wallet Management</h2>
+          <div className="smart-wallet-section">
+            {smartWallet ? (
+              <div className="smart-wallet-info">
+                <h3>Current Smart Wallet</h3>
+                <div className="smart-wallet-address">
                   <span className="label">Address:</span>
                   <div className="address-container">
                     <span className="value">
-                      {formatAddress(proxyAddress || '')}
+                      {formatAddress(smartWallet.address)}
                     </span>
                     <button
-                      onClick={() => copyToClipboard(proxyAddress || '')}
+                      onClick={() => copyToClipboard(smartWallet.address)}
                       className="copy-button"
-                      title="Copy proxy address"
+                      title="Copy smart wallet address"
                     >
                       📋
                     </button>
                   </div>
                 </div>
+
                 {/* Balance Information */}
-                <div className="proxy-balance">
-                  <h4>Balances</h4>
+                <div className="smart-wallet-balance">
+                  <h4>Balance</h4>
                   <div className="balance-item">
-                    <span className="label">Native Token:</span>
-                    <span className="value">
-                      {isBalanceLoading ? 'Loading...' : `${nativeBalance} ETH`}
+                    <span className="label">
+                      {chainId === 10200 ? 'XDAI:' : 'ETH:'}
                     </span>
-                  </div>
-                  <div className="balance-item">
-                    <span className="label">ERC20 Token:</span>
                     <span className="value">
-                      {isBalanceLoading
+                      {isSmartWalletLoading
                         ? 'Loading...'
-                        : `${tokenBalance} TOKENS`}
+                        : `${smartWalletBalance} ${
+                            chainId === 10200 ? 'XDAI' : 'ETH'
+                          }`}
                     </span>
                     <button
-                      onClick={() => refetchBalance()}
+                      onClick={() => refreshSmartWallet()}
                       className="refresh-button"
                       title="Refresh balance"
                     >
                       🔄
                     </button>
                   </div>
-                  {balanceError && (
+                  {smartWalletError && (
                     <div className="balance-error">
-                      <small style={{ color: '#dc3545' }}>{balanceError}</small>
+                      <small style={{ color: '#dc3545' }}>
+                        {smartWalletError}
+                      </small>
                     </div>
                   )}
                 </div>
 
-                {isLoadingProxyInfo ? (
-                  <div className="proxy-details">
-                    <div className="loading-indicator">
-                      <div className="spinner"></div>
-                      <span>Loading proxy details...</span>
+                {smartWalletInfo && (
+                  <div className="smart-wallet-details">
+                    <div className="info-item">
+                      <span className="label">Deployed:</span>
+                      <span className="value">
+                        {smartWalletInfo.isDeployed ? 'Yes' : 'No'}
+                      </span>
+                    </div>
+                    <div className="info-item">
+                      <span className="label">Owners:</span>
+                      <span className="value">
+                        {smartWalletInfo.owners.length}
+                      </span>
+                    </div>
+                    <div className="info-item">
+                      <span className="label">Threshold:</span>
+                      <span className="value">{smartWalletInfo.threshold}</span>
                     </div>
                   </div>
-                ) : (
-                  proxyInfo && (
-                    <div className="proxy-details">
-                      <div className="info-item">
-                        <span className="label">Owner:</span>
-                        <span className="value">
-                          {formatAddress(proxyInfo.owner)}
-                        </span>
-                      </div>
-                      <div className="info-item">
-                        <span className="label">Deployed:</span>
-                        <span className="value">
-                          {proxyInfo.isDeployed ? 'Yes' : 'No'}
-                        </span>
-                      </div>
-                    </div>
-                  )
                 )}
-                <div className="proxy-actions">
-                  {/* <button
-                    className="action-button"
-                    onClick={() => {
-                      console.log('🔍 Debug proxy wallet status:');
-                      console.log('Current proxy address:', proxyAddress);
-                      console.log('Selected wallet:', selectedWallet?.address);
-                      console.log(
-                        'Session storage keys:',
-                        Object.keys(sessionStorage).filter((key) =>
-                          key.includes('privy_proxy_wallet')
-                        )
-                      );
-                      console.log(
-                        'All session storage:',
-                        Object.keys(sessionStorage)
-                      );
-                      refreshProxyStatus();
-                    }}
-                    title="Debug proxy wallet linking"
-                    style={{ backgroundColor: '#6c757d', marginRight: '10px' }}
-                  >
-                    🔍 Debug
-                  </button> */}
-                  {/* <button
-                    className="action-button"
-                    onClick={() => {
-                      console.log('🗑️ Clearing proxy wallet from session...');
-                      clearProxyFromSession();
-                      console.log(
-                        'Proxy wallet cleared. Refresh the page to test auto-creation.'
-                      );
-                    }}
-                    title="Clear proxy wallet from session (for testing)"
-                    style={{ backgroundColor: '#dc3545', marginRight: '10px' }}
-                  >
-                    🗑️ Clear
-                  </button> */}
+
+                <div className="smart-wallet-actions">
                   <button
                     className="action-button"
-                    onClick={() => {
-                      console.log(
-                        'Transfer ERC20 button clicked, proxyInfo:',
-                        proxyInfo
-                      );
-                      setShowERC20Modal(true);
-                    }}
-                    disabled={!proxyInfo?.isDeployed}
-                    title={
-                      !proxyInfo?.isDeployed
-                        ? 'Proxy not deployed yet'
-                        : 'Transfer ERC20 tokens'
-                    }
+                    onClick={() => setShowSendModal(true)}
+                    title={chainId === 10200 ? 'Send XDAI' : 'Send ETH'}
+                  >
+                    {chainId === 10200 ? 'Send XDAI' : 'Send ETH'}
+                  </button>
+                  <button
+                    className="action-button"
+                    onClick={() => setShowERC20Modal(true)}
+                    title="Transfer ERC20 tokens"
                   >
                     Transfer ERC20
+                  </button>
+                  <button
+                    className="action-button"
+                    onClick={() => setShowBatchModal(true)}
+                    title="Execute batch transactions"
+                  >
+                    Batch Transactions
                   </button>
                 </div>
               </div>
             ) : (
-              <div className="no-proxy">
-                <p>No proxy wallet created yet</p>
+              <div className="no-smart-wallet">
+                <p>No smart wallet available</p>
                 <button
-                  onClick={handleCreateProxyWallet}
-                  disabled={isCreatingProxy || wallets.length === 0}
-                  className="create-proxy-button"
+                  onClick={handleCreateSmartWallet}
+                  disabled={isCreatingWallet}
+                  className="create-smart-wallet-button"
                 >
-                  {isCreatingProxy
-                    ? 'Creating Proxy...'
-                    : 'Create Proxy Wallet'}
+                  {isCreatingWallet
+                    ? 'Creating Smart Wallet...'
+                    : 'Create Smart Wallet'}
                 </button>
-                {proxyCreationError && (
+                {walletCreationError && (
                   <div className="error-message">
-                    Error: {proxyCreationError}
+                    Error: {walletCreationError}
                   </div>
                 )}
               </div>
@@ -768,15 +794,15 @@ export function Dashboard() {
         </div>
 
         {/* Transaction Hash Display */}
-        {txHash && (
+        {lastTxHash && (
           <div className="info-card">
             <h2>Latest Transaction</h2>
             <div className="tx-hash">
               <span className="label">Transaction Hash:</span>
               <div className="hash-container">
-                <span className="value">{txHash}</span>
+                <span className="value">{lastTxHash}</span>
                 <button
-                  onClick={() => copyToClipboard(txHash)}
+                  onClick={() => copyToClipboard(lastTxHash)}
                   className="copy-button"
                   title="Copy transaction hash"
                 >
@@ -785,13 +811,41 @@ export function Dashboard() {
               </div>
             </div>
             <a
-              href={`https://explorer.hyperliquid.xyz/tx/${txHash}`}
+              href={
+                chainId === 10200
+                  ? `https://gnosis-chiado.blockscout.com/tx/${lastTxHash}`
+                  : `https://sepolia.etherscan.io/tx/${lastTxHash}`
+              }
               target="_blank"
               rel="noopener noreferrer"
               className="view-on-etherscan"
             >
-              View on Hyperliquid Explorer ↗
+              View on {chainId === 10200 ? 'Gnosis' : 'Etherscan'} Explorer ↗
             </a>
+            <button
+              onClick={clearLastTxHash}
+              className="clear-tx-button"
+              title="Clear transaction hash"
+            >
+              Clear
+            </button>
+          </div>
+        )}
+
+        {/* Error Display */}
+        {transactionError && (
+          <div className="info-card error-card">
+            <h2>Transaction Error</h2>
+            <div className="error-message">
+              <p>{transactionError}</p>
+              <button
+                onClick={clearError}
+                className="clear-error-button"
+                title="Clear error"
+              >
+                Clear Error
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -801,7 +855,7 @@ export function Dashboard() {
         <div className="modal-overlay">
           <div className="modal">
             <div className="modal-header">
-              <h2>Send HYPE</h2>
+              <h2>Send {chainId === 10200 ? 'XDAI' : 'ETH'}</h2>
               <button
                 className="close-button"
                 onClick={() => setShowSendModal(false)}
@@ -822,7 +876,9 @@ export function Dashboard() {
                 />
               </div>
               <div className="input-group">
-                <label htmlFor="amount">Amount (HYPE)</label>
+                <label htmlFor="amount">
+                  Amount ({chainId === 10200 ? 'XDAI' : 'ETH'})
+                </label>
                 <input
                   id="amount"
                   type="number"
@@ -833,46 +889,47 @@ export function Dashboard() {
                   className="modal-input"
                 />
               </div>
-              <div className="input-group">
-                <label htmlFor="wallet-select">From Wallet</label>
-                <select
-                  id="wallet-select"
-                  value={selectedWalletIndex}
-                  onChange={(e) =>
-                    setSelectedWalletIndex(parseInt(e.target.value))
-                  }
-                  className="modal-input"
-                >
-                  {wallets.map((wallet, index) => (
-                    <option key={index} value={index}>
-                      {wallet.walletClientType === 'privy' ? '🔐' : '🦊'}{' '}
-                      {formatAddress(wallet.address)} (
-                      {wallet.walletClientType === 'privy'
-                        ? 'Embedded'
-                        : wallet.walletClientType}
-                      )
-                    </option>
-                  ))}
-                </select>
-                <div className="wallet-info-small">
-                  Selected: {selectedWallet?.address || 'No wallet selected'}
-                </div>
+              <div className="smart-wallet-info-small">
+                <h4>Smart Wallet Info</h4>
+                <p>
+                  <strong>From:</strong>{' '}
+                  {formatAddress(smartWallet?.address || '')}
+                </p>
+                <p>
+                  <strong>Balance:</strong> {smartWalletBalance}{' '}
+                  {chainId === 10200 ? 'XDAI' : 'ETH'}
+                </p>
               </div>
               <div className="gas-info">
                 <h4>⚠️ Gas Requirements</h4>
                 <p>
-                  <strong>You need HYPE tokens for gas fees</strong>, not ETH!
+                  <strong>
+                    You need {chainId === 10200 ? 'XDAI' : 'ETH'} tokens for gas
+                    fees
+                  </strong>{' '}
+                  on {chainId === 10200 ? 'Gnosis' : 'Sepolia'}!
                 </p>
                 <p>
-                  Get testnet HYPE from:{' '}
-                  <a
-                    href="https://faucet.hyperliquid-testnet.xyz/"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="faucet-link"
-                  >
-                    Hyperliquid Testnet Faucet ↗
-                  </a>
+                  Get testnet tokens from:{' '}
+                  {chainId === 10200 ? (
+                    <a
+                      href="https://gnosis-faucet.com/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="faucet-link"
+                    >
+                      Gnosis Testnet Faucet ↗
+                    </a>
+                  ) : (
+                    <a
+                      href="https://sepoliafaucet.com/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="faucet-link"
+                    >
+                      Sepolia Faucet ↗
+                    </a>
+                  )}
                 </p>
               </div>
               <div className="modal-actions">
@@ -885,9 +942,11 @@ export function Dashboard() {
                 <button
                   className="send-button"
                   onClick={handleSendToken}
-                  disabled={isSending || !recipientAddress || !amount}
+                  disabled={isExecuting || !recipientAddress || !amount}
                 >
-                  {isSending ? 'Sending...' : 'Send HYPE'}
+                  {isExecuting
+                    ? 'Sending...'
+                    : `Send ${chainId === 10200 ? 'XDAI' : 'ETH'}`}
                 </button>
               </div>
             </div>
@@ -943,26 +1002,27 @@ export function Dashboard() {
                   className="modal-input"
                 />
               </div>
-              <div className="proxy-info-small">
-                <h4>Proxy Wallet Info</h4>
+              <div className="smart-wallet-info-small">
+                <h4>Smart Wallet Info</h4>
                 <p>
-                  <strong>Proxy Address:</strong>{' '}
-                  {formatAddress(proxyAddress || '')}
+                  <strong>Smart Wallet Address:</strong>{' '}
+                  {formatAddress(smartWallet?.address || '')}
                 </p>
                 <p>
-                  <strong>Owner:</strong>{' '}
-                  {formatAddress(selectedWallet?.address || '')}
+                  <strong>Balance:</strong> {smartWalletBalance} XDAI
                 </p>
               </div>
               <div className="gas-info">
                 <h4>⚠️ Important Notes</h4>
                 <p>
-                  <strong>This will use EIP-712 signing</strong> - you'll sign a
-                  message instead of sending a transaction directly.
+                  <strong>
+                    This will execute directly from your smart wallet
+                  </strong>{' '}
+                  - no backend required!
                 </p>
                 <p>
-                  The backend will execute the transfer on your behalf using the
-                  signed message.
+                  The smart wallet will handle the ERC20 transfer using its own
+                  gas.
                 </p>
               </div>
               <div className="modal-actions">
@@ -975,11 +1035,9 @@ export function Dashboard() {
                 <button
                   className="send-button"
                   onClick={handleTransferERC20}
-                  disabled={
-                    isTransferringERC20 || !erc20Recipient || !erc20Amount
-                  }
+                  disabled={isExecuting || !erc20Recipient || !erc20Amount}
                 >
-                  {isTransferringERC20 ? 'Transferring...' : 'Transfer ERC20'}
+                  {isExecuting ? 'Transferring...' : 'Transfer ERC20'}
                 </button>
               </div>
             </div>
@@ -987,31 +1045,143 @@ export function Dashboard() {
         </div>
       )}
 
-      {/* ERC20 Transaction Hash Display */}
-      {erc20TxHash && (
-        <div className="info-card">
-          <h2>Latest ERC20 Transfer</h2>
-          <div className="tx-hash">
-            <span className="label">Transaction Hash:</span>
-            <div className="hash-container">
-              <span className="value">{erc20TxHash}</span>
+      {/* Batch Transaction Modal */}
+      {showBatchModal && (
+        <div className="modal-overlay">
+          <div className="modal large-modal">
+            <div className="modal-header">
+              <h2>Batch Transactions</h2>
               <button
-                onClick={() => copyToClipboard(erc20TxHash)}
-                className="copy-button"
-                title="Copy transaction hash"
+                className="close-button"
+                onClick={() => setShowBatchModal(false)}
               >
-                📋
+                ×
               </button>
             </div>
+            <div className="modal-content">
+              <div className="batch-info">
+                <p>
+                  Execute multiple transactions in a single batch from your
+                  smart wallet.
+                </p>
+              </div>
+
+              {batchTransactions.map((tx, index) => (
+                <div key={index} className="batch-transaction">
+                  <h4>Transaction {index + 1}</h4>
+                  <div className="input-group">
+                    <label>To Address</label>
+                    <input
+                      type="text"
+                      placeholder="0x..."
+                      value={tx.to}
+                      onChange={(e) => {
+                        const newTxs = [...batchTransactions];
+                        newTxs[index].to = e.target.value;
+                        setBatchTransactions(newTxs);
+                      }}
+                      className="modal-input"
+                    />
+                  </div>
+                  <div className="input-group">
+                    <label>Value (XDAI)</label>
+                    <input
+                      type="number"
+                      step="0.000001"
+                      placeholder="0"
+                      value={tx.value}
+                      onChange={(e) => {
+                        const newTxs = [...batchTransactions];
+                        newTxs[index].value = e.target.value;
+                        setBatchTransactions(newTxs);
+                      }}
+                      className="modal-input"
+                    />
+                  </div>
+                  <div className="input-group">
+                    <label>Data (hex)</label>
+                    <input
+                      type="text"
+                      placeholder="0x"
+                      value={tx.data}
+                      onChange={(e) => {
+                        const newTxs = [...batchTransactions];
+                        newTxs[index].data = e.target.value;
+                        setBatchTransactions(newTxs);
+                      }}
+                      className="modal-input"
+                    />
+                  </div>
+                  <div className="input-group">
+                    <label>Description</label>
+                    <input
+                      type="text"
+                      placeholder="Optional description"
+                      value={tx.description}
+                      onChange={(e) => {
+                        const newTxs = [...batchTransactions];
+                        newTxs[index].description = e.target.value;
+                        setBatchTransactions(newTxs);
+                      }}
+                      className="modal-input"
+                    />
+                  </div>
+                  {batchTransactions.length > 1 && (
+                    <button
+                      className="remove-tx-button"
+                      onClick={() => {
+                        const newTxs = batchTransactions.filter(
+                          (_, i) => i !== index
+                        );
+                        setBatchTransactions(newTxs);
+                      }}
+                    >
+                      Remove Transaction
+                    </button>
+                  )}
+                </div>
+              ))}
+
+              <button
+                className="add-tx-button"
+                onClick={() => {
+                  setBatchTransactions([
+                    ...batchTransactions,
+                    { to: '', value: '', data: '', description: '' },
+                  ]);
+                }}
+              >
+                Add Transaction
+              </button>
+
+              <div className="smart-wallet-info-small">
+                <h4>Smart Wallet Info</h4>
+                <p>
+                  <strong>Smart Wallet Address:</strong>{' '}
+                  {formatAddress(smartWallet?.address || '')}
+                </p>
+                <p>
+                  <strong>Balance:</strong> {smartWalletBalance} XDAI
+                </p>
+              </div>
+
+              <div className="modal-actions">
+                <button
+                  className="cancel-button"
+                  onClick={() => setShowBatchModal(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="send-button"
+                  onClick={handleBatchTransactions}
+                  disabled={isExecuting}
+                >
+                  {isExecuting ? 'Executing...' : 'Execute Batch'}
+                </button>
+              </div>
+            </div>
           </div>
-          <a
-            href={`https://explorer.hyperliquid.xyz/tx/${erc20TxHash}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="view-on-etherscan"
-          >
-            View on Hyperliquid Explorer ↗
-          </a>
         </div>
       )}
     </div>
