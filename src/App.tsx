@@ -11,7 +11,7 @@ import './App.css';
 const queryClient = new QueryClient();
 
 // Define Hyperliquid chains
-const hyperliquidMainnet = defineChain({
+const hyperliquidMainnetTest = defineChain({
   id: 999,
   name: 'Hyperliquid',
   network: 'hyperliquid',
@@ -37,10 +37,10 @@ const hyperliquidMainnet = defineChain({
   testnet: false,
 });
 
-const hyperliquidTestnet = defineChain({
-  id: 998,
-  name: 'Hyperliquid Testnet',
-  network: 'hyperliquid-testnet',
+const hyperliquidMainnet = defineChain({
+  id: 999,
+  name: 'Hyperliquid Mainnet',
+  network: 'hyperliquid-mainnet',
   nativeCurrency: {
     decimals: 18,
     name: 'HYPE',
@@ -48,28 +48,27 @@ const hyperliquidTestnet = defineChain({
   },
   rpcUrls: {
     default: {
-      http: ['https://rpc.hyperliquid-testnet.xyz/evm'],
+      http: ['https://rpc.hyperliquid.xyz/evm'],
     },
     public: {
-      http: ['https://rpc.hyperliquid-testnet.xyz/evm'],
+      http: ['https://rpc.hyperliquid.xyz/evm'],
     },
   },
   blockExplorers: {
     default: {
       name: 'Hyperliquid Testnet Explorer',
-      url: 'https://explorer.hyperliquid-testnet.xyz',
+      url: 'https://explorer.hyperliquid.xyz',
     },
   },
   testnet: true,
 });
 
 const config = createConfig({
-  chains: [hyperliquidTestnet, hyperliquidMainnet], // Testnet first as default
+  chains: [hyperliquidMainnet], // Mainnet first as default
   transports: {
-    [hyperliquidTestnet.id]: http(),
     [hyperliquidMainnet.id]: http(),
   },
-  // Force the default chain to be Hyperliquid testnet
+  // Force the default chain to be Hyperliquid mainnet
   ssr: false,
 });
 
@@ -96,10 +95,10 @@ function App() {
             connectionOptions: 'all',
           },
         },
-        // Set default chain to Hyperliquid Testnet
-        defaultChain: hyperliquidTestnet,
+        // Set default chain to Hyperliquid Mainnet
+        defaultChain: hyperliquidMainnet,
         // Configure supported chains
-        supportedChains: [hyperliquidTestnet, hyperliquidMainnet],
+        supportedChains: [hyperliquidMainnet],
       }}
     >
       <QueryClientProvider client={queryClient}>

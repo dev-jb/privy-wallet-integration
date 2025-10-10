@@ -104,7 +104,7 @@ export function useEIP712Signing() {
 
         // Create EIP-712 typed data for Safe transaction
         const domain = {
-          chainId: 998, // Hyperliquid Testnet
+          chainId: 999, // Hyperliquid Mainnet
           verifyingContract: proxyAddress,
         };
 

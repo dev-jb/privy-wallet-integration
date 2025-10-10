@@ -18,7 +18,7 @@ type PrivyTypedDataDomain = {
 export const PROXY_CREATION_DOMAIN: TypedDataDomain = {
   name: 'SafeProxyFactory',
   version: '1.0.0',
-  chainId: 998 as const, // Hyperliquid Testnet
+  chainId: 999 as const, // Hyperliquid Mainnet
   verifyingContract: '0x0000000000000000000000000000000000000000', // Will be set dynamically
 };
 
@@ -26,7 +26,7 @@ export const PROXY_CREATION_DOMAIN: TypedDataDomain = {
 export const TRANSFER_DOMAIN: TypedDataDomain = {
   name: 'SafeProxy',
   version: '1.0.0',
-  chainId: 998 as const, // Hyperliquid Testnet
+  chainId: 999 as const, // Hyperliquid Mainnet
   verifyingContract: '0x0000000000000000000000000000000000000000', // Will be set dynamically
 };
 
@@ -58,7 +58,7 @@ export function createProxyCreationMessage(
     domain: {
       ...PROXY_CREATION_DOMAIN,
       verifyingContract,
-      chainId: 998, // Ensure it's a number
+      chainId: 999, // Ensure it's a number
     } as PrivyTypedDataDomain,
     types: PROXY_CREATION_TYPES,
     primaryType: 'CreateProxy',
@@ -81,7 +81,7 @@ export function createTransferMessage(
     domain: {
       ...TRANSFER_DOMAIN,
       verifyingContract,
-      chainId: 998, // Ensure it's a number
+      chainId: 999, // Ensure it's a number
     } as PrivyTypedDataDomain,
     types: TRANSFER_TYPES,
     primaryType: 'Transfer',

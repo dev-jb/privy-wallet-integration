@@ -7,7 +7,8 @@ import { useSwitchChain, useChainId, useAccount, useBalance } from 'wagmi';
 import { useEIP712Signing } from '../hooks/useEIP712Signing';
 import { useProxySession } from '../hooks/useProxySession';
 import { useProxyBalance } from '../hooks/useProxyBalance';
-import { backendApi } from '../services/backendApi';
+import { useBatchTransaction } from '../hooks/useBatchTransaction';
+import { backendApi, BatchTransactionItem } from '../services/backendApi';
 
 export function Dashboard() {
   const { user, logout, ready } = usePrivy();
@@ -28,6 +29,12 @@ export function Dashboard() {
     error: balanceError,
     refetch: refetchBalance,
   } = useProxyBalance(proxyAddress);
+  const {
+    executeBatchTransaction,
+    executeBatchStake,
+    isLoading: isBatchLoading,
+    error: batchError,
+  } = useBatchTransaction();
 
   // State for send token modal
   const [showSendModal, setShowSendModal] = useState(false);
@@ -54,6 +61,19 @@ export function Dashboard() {
   const [erc20Amount, setErc20Amount] = useState('');
   const [isTransferringERC20, setIsTransferringERC20] = useState(false);
   const [erc20TxHash, setErc20TxHash] = useState('');
+
+  // State for batch transaction modal
+  const [showBatchModal, setShowBatchModal] = useState(false);
+  const [batchTransactions, setBatchTransactions] = useState<
+    BatchTransactionItem[]
+  >([]);
+  const [batchTxHash, setBatchTxHash] = useState('');
+
+  // State for batch stake modal
+  const [showBatchStakeModal, setShowBatchStakeModal] = useState(false);
+  const [stakingContract, setStakingContract] = useState('');
+  const [stakeAmounts, setStakeAmounts] = useState<string[]>(['']);
+  const [batchStakeTxHash, setBatchStakeTxHash] = useState('');
 
   // Get token address from environment
   const tokenAddress = process.env.REACT_APP_ERC20_TOKEN_ADDRESS || '';
@@ -103,7 +123,7 @@ export function Dashboard() {
     setIsSwitchingNetwork(true);
     try {
       // First try to switch to the existing chain
-      await switchChain({ chainId: 998 }); // Hyperliquid testnet
+      await switchChain({ chainId: 999 }); // Hyperliquid mainnet
     } catch (error) {
       console.error('Failed to switch to Hyperliquid:', error);
 
@@ -111,15 +131,15 @@ export function Dashboard() {
       try {
         if (connector && 'addChain' in connector) {
           await (connector as any).addChain({
-            chainId: 998,
-            name: 'Hyperliquid Testnet',
+            chainId: 999,
+            name: 'Hyperliquid Mainnet',
             nativeCurrency: {
               name: 'HYPE',
               symbol: 'HYPE',
               decimals: 18,
             },
             rpcUrls: {
-              default: { http: ['https://rpc.hyperliquid-testnet.xyz'] },
+              default: { http: ['https://rpc.hyperliquid.xyz'] },
             },
             blockExplorers: {
               default: {
@@ -130,7 +150,7 @@ export function Dashboard() {
           });
 
           // Then try to switch again
-          await switchChain({ chainId: 998 });
+          await switchChain({ chainId: 999 });
         }
       } catch (addError) {
         console.error('Failed to add Hyperliquid network:', addError);
@@ -153,31 +173,31 @@ export function Dashboard() {
     }
   };
 
-  // Automatically switch to Hyperliquid testnet when component mounts
+  // Automatically switch to Hyperliquid mainnet when component mounts
   useEffect(() => {
-    const autoSwitchToTestnet = async () => {
-      if (chainId && chainId !== 998) {
+    const autoSwitchToMainnet = async () => {
+      if (chainId && chainId !== 999) {
         setIsSwitchingNetwork(true);
         try {
-          console.log('Auto-switching to Hyperliquid testnet...');
+          console.log('Auto-switching to Hyperliquid mainnet...');
           console.log('Current chainId:', chainId);
-          console.log('Target chainId: 998');
-          await switchChain({ chainId: 998 });
+          console.log('Target chainId: 999');
+          await switchChain({ chainId: 999 });
         } catch (error) {
-          console.error('Failed to auto-switch to Hyperliquid testnet:', error);
+          console.log('Failed to auto-switch to Hyperliquid mainnet:', error);
         } finally {
           setIsSwitchingNetwork(false);
         }
-      } else if (chainId === 998) {
-        console.log('✅ Already on Hyperliquid Testnet (Chain ID: 998)');
+      } else if (chainId === 999) {
+        console.log('✅ Already on Hyperliquid Mainnet (Chain ID: 999)');
       }
     };
 
     // Try multiple times with increasing delays to ensure the switch happens
     const timers = [
-      setTimeout(autoSwitchToTestnet, 500),
-      setTimeout(autoSwitchToTestnet, 1500),
-      setTimeout(autoSwitchToTestnet, 3000),
+      setTimeout(autoSwitchToMainnet, 500),
+      setTimeout(autoSwitchToMainnet, 1500),
+      setTimeout(autoSwitchToMainnet, 3000),
     ];
 
     return () => {
@@ -187,8 +207,8 @@ export function Dashboard() {
 
   // Additional effect to force network switch whenever chainId changes
   useEffect(() => {
-    if (chainId && chainId !== 998) {
-      console.log(`Current chain ID: ${chainId}, forcing switch to 998...`);
+    if (chainId && chainId !== 999) {
+      console.log(`Current chain ID: ${chainId}, forcing switch to 999...`);
       switchToHyperliquid();
     }
   }, [chainId, switchToHyperliquid]);
@@ -217,15 +237,15 @@ export function Dashboard() {
   const WalletBalance = ({ address }: { address: string }) => {
     console.log('WalletBalance - Current chainId:', chainId);
     console.log('WalletBalance - Address:', address);
-    console.log('WalletBalance - Will fetch balance:', chainId === 998);
+    console.log('WalletBalance - Will fetch balance:', chainId === 999);
 
     const {
       data: balance,
       isLoading,
       refetch,
     } = useBalance({
-      address: chainId === 998 ? (address as `0x${string}`) : undefined,
-      chainId: 998, // Force Hyperliquid Testnet
+      address: chainId === 999 ? (address as `0x${string}`) : undefined,
+      chainId: 999, // Force Hyperliquid Mainnet
     });
 
     console.log('WalletBalance - Balance data:', balance);
@@ -247,7 +267,7 @@ export function Dashboard() {
       <div className="wallet-balance">
         <span className="balance-label">Balance:</span>
         <span className="balance-value">
-          {chainId !== 998 ? (
+          {chainId !== 999 ? (
             <span className="network-warning">
               Switch to Hyperliquid Testnet
             </span>
@@ -263,7 +283,7 @@ export function Dashboard() {
           onClick={() => refetch()}
           className="refresh-balance-button"
           title="Refresh balance"
-          disabled={isLoading || chainId !== 998}
+          disabled={isLoading || chainId !== 999}
         >
           🔄
         </button>
@@ -277,9 +297,9 @@ export function Dashboard() {
     setIsSending(true);
     try {
       // Ensure we're on Hyperliquid testnet before sending
-      if (chainId !== 998) {
+      if (chainId !== 999) {
         console.log('Switching to Hyperliquid testnet before transaction...');
-        await switchChain({ chainId: 998 });
+        await switchChain({ chainId: 999 });
         // Wait a moment for the network switch to complete
         await new Promise((resolve) => setTimeout(resolve, 1000));
       }
@@ -337,7 +357,7 @@ export function Dashboard() {
       const currentChainId = chainId;
       console.log('Current chain ID after switch:', currentChainId);
 
-      if (currentChainId === 998) {
+      if (currentChainId === 999) {
         alert(
           'Smart wallet created and successfully switched to Hyperliquid Testnet!'
         );
@@ -512,6 +532,126 @@ export function Dashboard() {
     }
   };
 
+  // Function to handle batch transaction execution
+  const handleBatchTransaction = async () => {
+    if (!proxyAddress || !selectedWallet || batchTransactions.length === 0) {
+      alert('Please fill in all fields and add at least one transaction');
+      return;
+    }
+
+    try {
+      console.log('Executing batch transaction...');
+      const verifyingContract = proxyAddress;
+
+      const result = await executeBatchTransaction(
+        proxyAddress,
+        selectedWallet.address,
+        batchTransactions,
+        verifyingContract,
+        selectedWallet
+      );
+
+      if (result.success && result.transactionHash) {
+        setBatchTxHash(result.transactionHash);
+        alert(
+          `Batch transaction successful! Transaction: ${result.transactionHash}`
+        );
+        setShowBatchModal(false);
+        // Reset form
+        setBatchTransactions([]);
+      } else {
+        throw new Error(
+          (result as any).message || 'Failed to execute batch transaction'
+        );
+      }
+    } catch (error) {
+      console.error('Failed to execute batch transaction:', error);
+      alert('Failed to execute batch transaction: ' + (error as Error).message);
+    }
+  };
+
+  // Function to handle batch stake execution
+  const handleBatchStake = async () => {
+    if (
+      !proxyAddress ||
+      !selectedWallet ||
+      !stakingContract ||
+      !tokenAddress ||
+      stakeAmounts.length === 0
+    ) {
+      alert('Please fill in all fields');
+      return;
+    }
+
+    try {
+      console.log('Executing batch stake...');
+      const verifyingContract = proxyAddress;
+
+      const result = await executeBatchStake(
+        proxyAddress,
+        selectedWallet.address,
+        stakingContract,
+        tokenAddress,
+        stakeAmounts.filter((amount) => amount && parseFloat(amount) > 0),
+        undefined, // No specific recipients, will use proxy address
+        verifyingContract,
+        selectedWallet
+      );
+
+      if (result.success && result.transactionHash) {
+        setBatchStakeTxHash(result.transactionHash);
+        alert(`Batch stake successful! Transaction: ${result.transactionHash}`);
+        setShowBatchStakeModal(false);
+        // Reset form
+        setStakingContract('');
+        setStakeAmounts(['']);
+      } else {
+        throw new Error(
+          (result as any).message || 'Failed to execute batch stake'
+        );
+      }
+    } catch (error) {
+      console.error('Failed to execute batch stake:', error);
+      alert('Failed to execute batch stake: ' + (error as Error).message);
+    }
+  };
+
+  // Helper functions for batch transaction management
+  const addBatchTransaction = () => {
+    setBatchTransactions([
+      ...batchTransactions,
+      { to: '', value: '0', data: '0x', operation: 0 },
+    ]);
+  };
+
+  const updateBatchTransaction = (
+    index: number,
+    field: keyof BatchTransactionItem,
+    value: string | number
+  ) => {
+    const updated = [...batchTransactions];
+    updated[index] = { ...updated[index], [field]: value };
+    setBatchTransactions(updated);
+  };
+
+  const removeBatchTransaction = (index: number) => {
+    setBatchTransactions(batchTransactions.filter((_, i) => i !== index));
+  };
+
+  const addStakeAmount = () => {
+    setStakeAmounts([...stakeAmounts, '']);
+  };
+
+  const updateStakeAmount = (index: number, value: string) => {
+    const updated = [...stakeAmounts];
+    updated[index] = value;
+    setStakeAmounts(updated);
+  };
+
+  const removeStakeAmount = (index: number) => {
+    setStakeAmounts(stakeAmounts.filter((_, i) => i !== index));
+  };
+
   return (
     <div className="dashboard-container">
       <div className="dashboard-header">
@@ -521,12 +661,12 @@ export function Dashboard() {
             <span className="network-label">Network:</span>
             <span
               className={`network-name ${
-                chainId === 998 ? 'hyperliquid' : 'other'
+                chainId === 999 ? 'hyperliquid' : 'other'
               }`}
             >
               {getNetworkName(chainId)} (ID: {chainId})
             </span>
-            {chainId !== 998 && (
+            {chainId !== 999 && (
               <button
                 onClick={switchToHyperliquid}
                 className="switch-network-button"
@@ -538,7 +678,7 @@ export function Dashboard() {
                   : 'Switch to Hyperliquid Testnet'}
               </button>
             )}
-            {isSwitchingNetwork && chainId === 998 && (
+            {isSwitchingNetwork && chainId === 999 && (
               <span className="switching-indicator">
                 Switching to Hyperliquid Testnet...
               </span>
@@ -742,6 +882,43 @@ export function Dashboard() {
                     }
                   >
                     Transfer ERC20
+                  </button>
+                  <button
+                    className="action-button"
+                    onClick={() => {
+                      console.log('Batch Transaction button clicked');
+                      setBatchTransactions([
+                        { to: '', value: '0', data: '0x', operation: 0 },
+                      ]);
+                      setShowBatchModal(true);
+                    }}
+                    disabled={!proxyInfo?.isDeployed}
+                    title={
+                      !proxyInfo?.isDeployed
+                        ? 'Proxy not deployed yet'
+                        : 'Execute batch transaction'
+                    }
+                    style={{ backgroundColor: '#28a745', marginLeft: '10px' }}
+                  >
+                    Batch Transaction
+                  </button>
+                  <button
+                    className="action-button"
+                    onClick={() => {
+                      console.log('Batch Stake button clicked');
+                      setStakingContract('');
+                      setStakeAmounts(['']);
+                      setShowBatchStakeModal(true);
+                    }}
+                    disabled={!proxyInfo?.isDeployed}
+                    title={
+                      !proxyInfo?.isDeployed
+                        ? 'Proxy not deployed yet'
+                        : 'Execute batch staking'
+                    }
+                    style={{ backgroundColor: '#17a2b8', marginLeft: '10px' }}
+                  >
+                    Batch Stake
                   </button>
                 </div>
               </div>
@@ -1006,6 +1183,381 @@ export function Dashboard() {
           </div>
           <a
             href={`https://explorer.hyperliquid.xyz/tx/${erc20TxHash}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="view-on-etherscan"
+          >
+            View on Hyperliquid Explorer ↗
+          </a>
+        </div>
+      )}
+
+      {/* Batch Transaction Modal */}
+      {showBatchModal && (
+        <div className="modal-overlay">
+          <div className="modal" style={{ maxWidth: '800px', width: '90%' }}>
+            <div className="modal-header">
+              <h2>Batch Transaction</h2>
+              <button
+                className="close-button"
+                onClick={() => setShowBatchModal(false)}
+              >
+                ×
+              </button>
+            </div>
+            <div className="modal-content">
+              <div className="batch-info">
+                <h4>📦 Batch Transaction</h4>
+                <p>
+                  Execute multiple transactions in a single Safe transaction
+                  using MultiSend.
+                </p>
+                <p>
+                  <strong>Proxy Address:</strong>{' '}
+                  {formatAddress(proxyAddress || '')}
+                </p>
+              </div>
+
+              <div className="batch-transactions">
+                <div className="section-header">
+                  <h4>Transactions</h4>
+                  <button
+                    onClick={addBatchTransaction}
+                    className="add-button"
+                    style={{
+                      backgroundColor: '#28a745',
+                      color: 'white',
+                      border: 'none',
+                      padding: '5px 10px',
+                      borderRadius: '4px',
+                    }}
+                  >
+                    + Add Transaction
+                  </button>
+                </div>
+
+                {batchTransactions.map((tx, index) => (
+                  <div
+                    key={index}
+                    className="batch-transaction-item"
+                    style={{
+                      border: '1px solid #ddd',
+                      padding: '15px',
+                      margin: '10px 0',
+                      borderRadius: '8px',
+                    }}
+                  >
+                    <div className="transaction-header">
+                      <h5>Transaction {index + 1}</h5>
+                      {batchTransactions.length > 1 && (
+                        <button
+                          onClick={() => removeBatchTransaction(index)}
+                          className="remove-button"
+                          style={{
+                            backgroundColor: '#dc3545',
+                            color: 'white',
+                            border: 'none',
+                            padding: '2px 8px',
+                            borderRadius: '4px',
+                          }}
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="input-group">
+                      <label>To Address</label>
+                      <input
+                        type="text"
+                        placeholder="0x..."
+                        value={tx.to}
+                        onChange={(e) =>
+                          updateBatchTransaction(index, 'to', e.target.value)
+                        }
+                        className="modal-input"
+                      />
+                    </div>
+
+                    <div className="input-group">
+                      <label>Value (ETH)</label>
+                      <input
+                        type="text"
+                        placeholder="0"
+                        value={tx.value}
+                        onChange={(e) =>
+                          updateBatchTransaction(index, 'value', e.target.value)
+                        }
+                        className="modal-input"
+                      />
+                    </div>
+
+                    <div className="input-group">
+                      <label>Data (hex)</label>
+                      <textarea
+                        placeholder="0x"
+                        value={tx.data}
+                        onChange={(e) =>
+                          updateBatchTransaction(index, 'data', e.target.value)
+                        }
+                        className="modal-input"
+                        rows={3}
+                      />
+                    </div>
+
+                    <div className="input-group">
+                      <label>Operation</label>
+                      <select
+                        value={tx.operation || 0}
+                        onChange={(e) =>
+                          updateBatchTransaction(
+                            index,
+                            'operation',
+                            parseInt(e.target.value)
+                          )
+                        }
+                        className="modal-input"
+                      >
+                        <option value={0}>Call</option>
+                        <option value={1}>DelegateCall</option>
+                      </select>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="gas-info">
+                <h4>⚠️ Important Notes</h4>
+                <p>
+                  <strong>This will use EIP-712 signing</strong> - you'll sign a
+                  message for the entire batch.
+                </p>
+                <p>
+                  All transactions will be executed atomically - if one fails,
+                  all fail.
+                </p>
+                <p>The relayer will pay gas fees for execution.</p>
+              </div>
+
+              <div className="modal-actions">
+                <button
+                  className="cancel-button"
+                  onClick={() => setShowBatchModal(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="send-button"
+                  onClick={handleBatchTransaction}
+                  disabled={
+                    isBatchLoading ||
+                    batchTransactions.length === 0 ||
+                    batchTransactions.some((tx) => !tx.to)
+                  }
+                >
+                  {isBatchLoading ? 'Executing...' : 'Execute Batch'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Batch Stake Modal */}
+      {showBatchStakeModal && (
+        <div className="modal-overlay">
+          <div className="modal" style={{ maxWidth: '600px' }}>
+            <div className="modal-header">
+              <h2>Batch Stake</h2>
+              <button
+                className="close-button"
+                onClick={() => setShowBatchStakeModal(false)}
+              >
+                ×
+              </button>
+            </div>
+            <div className="modal-content">
+              <div className="batch-info">
+                <h4>🥩 Batch Staking</h4>
+                <p>
+                  Stake multiple amounts to a staking contract in a single
+                  transaction.
+                </p>
+                <p>
+                  <strong>Proxy Address:</strong>{' '}
+                  {formatAddress(proxyAddress || '')}
+                </p>
+              </div>
+
+              <div className="input-group">
+                <label>Staking Contract Address</label>
+                <input
+                  type="text"
+                  placeholder="0x..."
+                  value={stakingContract}
+                  onChange={(e) => setStakingContract(e.target.value)}
+                  className="modal-input"
+                />
+              </div>
+
+              <div className="input-group">
+                <label>Token Contract Address</label>
+                <div className="token-address-display">
+                  <span className="token-address-value">
+                    {tokenAddress || 'Not configured'}
+                  </span>
+                  <small className="token-address-note">
+                    Configured via environment variable
+                  </small>
+                </div>
+              </div>
+
+              <div className="stake-amounts">
+                <div className="section-header">
+                  <h4>Stake Amounts</h4>
+                  <button
+                    onClick={addStakeAmount}
+                    className="add-button"
+                    style={{
+                      backgroundColor: '#17a2b8',
+                      color: 'white',
+                      border: 'none',
+                      padding: '5px 10px',
+                      borderRadius: '4px',
+                    }}
+                  >
+                    + Add Amount
+                  </button>
+                </div>
+
+                {stakeAmounts.map((amount, index) => (
+                  <div
+                    key={index}
+                    className="stake-amount-item"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      margin: '10px 0',
+                    }}
+                  >
+                    <input
+                      type="number"
+                      step="0.000001"
+                      placeholder="Amount to stake"
+                      value={amount}
+                      onChange={(e) => updateStakeAmount(index, e.target.value)}
+                      className="modal-input"
+                      style={{ flex: 1, marginRight: '10px' }}
+                    />
+                    {stakeAmounts.length > 1 && (
+                      <button
+                        onClick={() => removeStakeAmount(index)}
+                        className="remove-button"
+                        style={{
+                          backgroundColor: '#dc3545',
+                          color: 'white',
+                          border: 'none',
+                          padding: '5px 10px',
+                          borderRadius: '4px',
+                        }}
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="gas-info">
+                <h4>⚠️ Important Notes</h4>
+                <p>
+                  <strong>This will create approve + stake transactions</strong>{' '}
+                  for each amount.
+                </p>
+                <p>
+                  The proxy will approve the staking contract to spend tokens,
+                  then stake them.
+                </p>
+                <p>
+                  All transactions execute atomically in a single Safe
+                  transaction.
+                </p>
+              </div>
+
+              <div className="modal-actions">
+                <button
+                  className="cancel-button"
+                  onClick={() => setShowBatchStakeModal(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="send-button"
+                  onClick={handleBatchStake}
+                  disabled={
+                    isBatchLoading ||
+                    !stakingContract ||
+                    !tokenAddress ||
+                    stakeAmounts.every(
+                      (amount) => !amount || parseFloat(amount) <= 0
+                    )
+                  }
+                >
+                  {isBatchLoading ? 'Executing...' : 'Execute Batch Stake'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Batch Transaction Hash Display */}
+      {batchTxHash && (
+        <div className="info-card">
+          <h2>Latest Batch Transaction</h2>
+          <div className="tx-hash">
+            <span className="label">Transaction Hash:</span>
+            <div className="hash-container">
+              <span className="value">{batchTxHash}</span>
+              <button
+                onClick={() => copyToClipboard(batchTxHash)}
+                className="copy-button"
+                title="Copy transaction hash"
+              >
+                📋
+              </button>
+            </div>
+          </div>
+          <a
+            href={`https://explorer.hyperliquid.xyz/tx/${batchTxHash}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="view-on-etherscan"
+          >
+            View on Hyperliquid Explorer ↗
+          </a>
+        </div>
+      )}
+
+      {/* Batch Stake Transaction Hash Display */}
+      {batchStakeTxHash && (
+        <div className="info-card">
+          <h2>Latest Batch Stake</h2>
+          <div className="tx-hash">
+            <span className="label">Transaction Hash:</span>
+            <div className="hash-container">
+              <span className="value">{batchStakeTxHash}</span>
+              <button
+                onClick={() => copyToClipboard(batchStakeTxHash)}
+                className="copy-button"
+                title="Copy transaction hash"
+              >
+                📋
+              </button>
+            </div>
+          </div>
+          <a
+            href={`https://explorer.hyperliquid.xyz/tx/${batchStakeTxHash}`}
             target="_blank"
             rel="noopener noreferrer"
             className="view-on-etherscan"

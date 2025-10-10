@@ -51,6 +51,43 @@ export interface GetTransferHashResponse {
   message: string;
 }
 
+export interface BatchTransactionItem {
+  to: string;
+  value: string;
+  data: string;
+  operation?: number;
+}
+
+export interface BatchTransactionRequest {
+  proxyAddress: string;
+  owner: string;
+  ownerSignature: string;
+  transactions: BatchTransactionItem[];
+}
+
+export interface GetBatchTransactionHashRequest {
+  proxyAddress: string;
+  transactions: BatchTransactionItem[];
+}
+
+export interface BatchTransactionResponse {
+  success: boolean;
+  transactionHash: string;
+  from: string;
+  transactions: BatchTransactionItem[];
+  gasUsed?: string;
+}
+
+export interface BatchStakeRequest {
+  proxyAddress: string;
+  owner: string;
+  ownerSignature: string;
+  stakingContract: string;
+  tokenAddress: string;
+  amounts: string[];
+  recipients?: string[];
+}
+
 export interface TransferERC20Response {
   success: boolean;
   transactionHash: string;
@@ -156,6 +193,49 @@ class BackendApiService {
       success: boolean;
       data: { balance: string; formatted: string };
     }>(`/proxy/balance-erc20/${proxyAddress}/${tokenAddress}`);
+  }
+
+  async getBatchTransactionHash(
+    data: GetBatchTransactionHashRequest
+  ): Promise<GetTransferHashResponse> {
+    return this.makeRequest<GetTransferHashResponse>('/proxy/batch/get-hash', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async executeBatchTransaction(
+    data: BatchTransactionRequest
+  ): Promise<BatchTransactionResponse> {
+    return this.makeRequest<BatchTransactionResponse>('/proxy/batch/execute', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async executeBatchStake(
+    data: BatchStakeRequest
+  ): Promise<BatchTransactionResponse> {
+    return this.makeRequest<BatchTransactionResponse>('/proxy/batch/stake', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async getBatchStakeTransactionHash(data: {
+    proxyAddress: string;
+    stakingContract: string;
+    tokenAddress: string;
+    amounts: string[];
+    recipients?: string[];
+  }): Promise<GetTransferHashResponse> {
+    return this.makeRequest<GetTransferHashResponse>(
+      '/proxy/batch/stake/get-hash',
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }
+    );
   }
 }
 
