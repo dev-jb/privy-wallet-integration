@@ -215,10 +215,53 @@ export function Dashboard() {
     }
   }, [switchChain, connector]);
 
+  const switchToHyperEVM = useCallback(async () => {
+    setIsSwitchingNetwork(true);
+    try {
+      // First try to switch to HyperEVM mainnet
+      await switchChain({ chainId: 999 }); // HyperEVM mainnet
+    } catch (error) {
+      console.error('Failed to switch to HyperEVM:', error);
+
+      // If switching fails, try to add the network first
+      try {
+        if (connector && 'addChain' in connector) {
+          await (connector as any).addChain({
+            chainId: 999,
+            name: 'HyperEVM Mainnet',
+            nativeCurrency: {
+              name: 'Ethereum',
+              symbol: 'ETH',
+              decimals: 18,
+            },
+            rpcUrls: {
+              default: { http: ['http://52.220.52.92:9090'] },
+            },
+            blockExplorers: {
+              default: {
+                name: 'HyperEVM Explorer',
+                url: 'https://explorer.hyperevm.com',
+              },
+            },
+          });
+
+          // Then try to switch again
+          await switchChain({ chainId: 999 });
+        }
+      } catch (addError) {
+        console.error('Failed to add HyperEVM network:', addError);
+      }
+    } finally {
+      setIsSwitchingNetwork(false);
+    }
+  }, [switchChain, connector]);
+
   const getNetworkName = (chainId: number) => {
     switch (chainId) {
       case 1:
         return 'Ethereum';
+      case 999:
+        return 'HyperEVM Mainnet';
       case 11155111:
         return 'Sepolia Testnet';
       case 84532:
@@ -232,31 +275,31 @@ export function Dashboard() {
     }
   };
 
-  // Automatically switch to Base Sepolia when component mounts
+  // Automatically switch to HyperEVM when component mounts
   useEffect(() => {
-    const autoSwitchToTestnet = async () => {
-      if (chainId && chainId !== 11155111) {
+    const autoSwitchToHyperEVM = async () => {
+      if (chainId && chainId !== 999) {
         setIsSwitchingNetwork(true);
         try {
-          console.log('Auto-switching to Sepolia...');
+          console.log('Auto-switching to HyperEVM...');
           console.log('Current chainId:', chainId);
-          console.log('Target chainId: 11155111');
-          await switchChain({ chainId: 11155111 });
+          console.log('Target chainId: 999');
+          await switchChain({ chainId: 999 });
         } catch (error) {
-          console.error('Failed to auto-switch to Base Sepolia:', error);
+          console.error('Failed to auto-switch to HyperEVM:', error);
         } finally {
           setIsSwitchingNetwork(false);
         }
-      } else if (chainId === 11155111) {
-        console.log('✅ Already on  Sepolia (Chain ID: 11155111)');
+      } else if (chainId === 999) {
+        console.log('✅ Already on HyperEVM (Chain ID: 999)');
       }
     };
 
     // Try multiple times with increasing delays to ensure the switch happens
     const timers = [
-      setTimeout(autoSwitchToTestnet, 500),
-      setTimeout(autoSwitchToTestnet, 1500),
-      setTimeout(autoSwitchToTestnet, 3000),
+      setTimeout(autoSwitchToHyperEVM, 500),
+      setTimeout(autoSwitchToHyperEVM, 1500),
+      setTimeout(autoSwitchToHyperEVM, 3000),
     ];
 
     return () => {
@@ -268,16 +311,17 @@ export function Dashboard() {
   useEffect(() => {
     if (
       chainId &&
+      chainId !== 999 &&
       chainId !== 11155111 &&
       chainId !== 84532 &&
       chainId !== 10200
     ) {
       console.log(
-        `Current chain ID: ${chainId} is unsupported, switching to Base Sepolia...`
+        `Current chain ID: ${chainId} is unsupported, switching to HyperEVM...`
       );
-      switchToBaseSepolia();
+      switchToHyperEVM();
     }
-  }, [chainId, switchToBaseSepolia]);
+  }, [chainId, switchToHyperEVM]);
 
   // Show loading state while wallet is not ready
   if (!ready) {
@@ -353,9 +397,9 @@ export function Dashboard() {
       <div className="wallet-balance">
         <span className="balance-label">Balance:</span>
         <span className="balance-value">
-          {chainId !== 11155111 && chainId !== 10200 ? (
+          {chainId !== 999 && chainId !== 11155111 && chainId !== 10200 ? (
             <span className="network-warning">
-              Switch to Sepolia or Gnosis Testnet
+              Switch to HyperEVM, Sepolia, or Gnosis Testnet
             </span>
           ) : isLoading ? (
             <span className="loading">Loading...</span>
@@ -433,9 +477,9 @@ export function Dashboard() {
       console.log('Smart wallet created:', newWallet);
       console.log('Wallet chainType:', newWallet.chainType); // This will be "ethereum"
 
-      // Force switch to Base Sepolia after wallet creation
-      console.log('Switching to Base Sepolia...');
-      await switchToBaseSepolia();
+      // Force switch to HyperEVM after wallet creation
+      console.log('Switching to HyperEVM...');
+      await switchToHyperEVM();
 
       // Wait a moment for the network switch to complete
       await new Promise((resolve) => setTimeout(resolve, 2000));
@@ -567,6 +611,16 @@ export function Dashboard() {
               {getNetworkName(chainId)} (ID: {chainId})
             </span>
             <div className="network-switch-buttons">
+              <button
+                onClick={switchToHyperEVM}
+                className={`switch-network-button ${
+                  chainId === 999 ? 'active' : ''
+                }`}
+                title="Switch to HyperEVM Mainnet"
+                disabled={isSwitchingNetwork}
+              >
+                {isSwitchingNetwork ? 'Switching...' : 'Switch to HyperEVM'}
+              </button>
               <button
                 onClick={switchToSepolia}
                 className={`switch-network-button ${

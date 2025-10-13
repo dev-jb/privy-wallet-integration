@@ -116,15 +116,48 @@ const baseSepolia = defineChain({
   testnet: true,
 });
 
+const hyperevmMainnet = defineChain({
+  id: 999,
+  name: 'HyperEVM Mainnet',
+  network: 'hyperevm-mainnet',
+  nativeCurrency: {
+    decimals: 18,
+    name: 'Ethereum',
+    symbol: 'ETH',
+  },
+  rpcUrls: {
+    default: {
+      http: ['http://52.220.52.92:9090'],
+    },
+    public: {
+      http: ['http://52.220.52.92:9090'],
+    },
+  },
+  blockExplorers: {
+    default: {
+      name: 'HyperEVM Explorer',
+      url: 'https://explorer.hyperevm.com',
+    },
+  },
+  testnet: false,
+});
+
 const config = createConfig({
-  chains: [sepoliaTestnet, baseSepolia, gnosisTestnet, gnosisMainnet], // Base Sepolia first as default
+  chains: [
+    hyperevmMainnet,
+    sepoliaTestnet,
+    baseSepolia,
+    gnosisTestnet,
+    gnosisMainnet,
+  ], // HyperEVM first as default
   transports: {
+    [hyperevmMainnet.id]: http(),
     [sepoliaTestnet.id]: http(),
     [baseSepolia.id]: http(),
     [gnosisTestnet.id]: http(),
     [gnosisMainnet.id]: http(),
   },
-  // Force the default chain to be Sepolia testnet
+  // Force the default chain to be HyperEVM mainnet
   ssr: false,
 });
 
@@ -151,10 +184,11 @@ function App() {
             connectionOptions: 'all',
           },
         },
-        // Set default chain to Base Sepolia
-        defaultChain: baseSepolia,
+        // Set default chain to HyperEVM Mainnet
+        defaultChain: hyperevmMainnet,
         // Configure supported chains
         supportedChains: [
+          hyperevmMainnet,
           sepoliaTestnet,
           baseSepolia,
           gnosisTestnet,
