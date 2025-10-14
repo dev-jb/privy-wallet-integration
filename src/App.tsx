@@ -166,18 +166,19 @@ function App() {
     <PrivyProvider
       appId={process.env.REACT_APP_PRIVY_APP_ID || 'your-app-id'}
       config={{
-        // Customize the appearance of your login modal
+        // Configure login methods
+        loginMethods: ['email', 'wallet', 'google'],
+        // Configure embedded wallets for Google users
+        embeddedWallets: {
+          createOnLogin: 'users-without-wallets',
+        },
+        // Disable Privy's built-in login modal and customize appearance
         appearance: {
           theme: 'light',
           accentColor: '#676FFF',
           logo: 'https://your-logo-url.com/logo.png',
+          showWalletLoginFirst: false,
         },
-        // Configure embedded wallets
-        embeddedWallets: {
-          createOnLogin: 'users-without-wallets',
-        },
-        // Configure login methods
-        loginMethods: ['email', 'wallet'],
         // Configure wallet connections
         externalWallets: {
           coinbaseWallet: {

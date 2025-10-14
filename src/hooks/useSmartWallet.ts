@@ -46,15 +46,13 @@ export function useSmartWallet() {
     setError(null);
 
     try {
-      // For now, we'll create a basic smart wallet info structure
-      // In a real implementation, you would query the Safe contract for actual data
       const info: SmartWalletInfo = {
         address: smartWallet.address,
         isDeployed: true, // Privy smart wallets are deployed automatically
         balance: balance ? formatEther(balance.value) : '0',
         owners: [smartWallet.address], // Single owner for now
         threshold: 1,
-        nonce: 0, // Would need to query the contract for actual nonce
+        nonce: 0,
       };
 
       setSmartWalletInfo(info);
@@ -101,10 +99,17 @@ export function useSmartWallet() {
               );
             });
 
-            const txPromise = smartWalletClient.sendTransaction({
-              to: to as `0x${string}`,
-              value: amountInWei,
-            });
+            const txPromise = smartWalletClient.sendTransaction(
+              {
+                to: to as `0x${string}`,
+                value: amountInWei,
+              },
+              {
+                uiOptions: {
+                  showWalletUIs: false,
+                },
+              }
+            );
 
             return (await Promise.race([txPromise, timeoutPromise])) as string;
           },
@@ -181,10 +186,17 @@ export function useSmartWallet() {
               );
             });
 
-            const txPromise = smartWalletClient.sendTransaction({
-              to: tokenAddress as `0x${string}`,
-              data,
-            });
+            const txPromise = smartWalletClient.sendTransaction(
+              {
+                to: tokenAddress as `0x${string}`,
+                data,
+              },
+              {
+                uiOptions: {
+                  showWalletUIs: false,
+                },
+              }
+            );
 
             return (await Promise.race([txPromise, timeoutPromise])) as string;
           },
@@ -252,9 +264,16 @@ export function useSmartWallet() {
           );
         });
 
-        const txPromise = smartWalletClient.sendTransaction({
-          calls: calls,
-        });
+        const txPromise = smartWalletClient.sendTransaction(
+          {
+            calls: calls,
+          },
+          {
+            uiOptions: {
+              showWalletUIs: false,
+            },
+          }
+        );
 
         const txHash = (await Promise.race([
           txPromise,

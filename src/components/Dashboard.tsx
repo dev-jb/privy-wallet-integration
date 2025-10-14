@@ -2,10 +2,16 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { usePrivy } from '@privy-io/react-auth';
 import { useWallets } from '@privy-io/react-auth';
 import { useCreateWallet } from '@privy-io/react-auth';
-import { useSwitchChain, useChainId, useAccount, useBalance } from 'wagmi';
+import {
+  useSwitchChain,
+  useChainId,
+  useAccount,
+  useBalance,
+  useReadContract,
+} from 'wagmi';
+import { formatUnits } from 'viem';
 import { useSmartWallet } from '../hooks/useSmartWallet';
 import { useSmartWalletTransactions } from '../hooks/useSmartWalletTransactions';
-import { useTransactionStatus } from '../hooks/useTransactionStatus';
 
 export function Dashboard() {
   const { user, logout, ready } = usePrivy();
@@ -22,9 +28,64 @@ export function Dashboard() {
     balance: smartWalletBalance,
     refresh: refreshSmartWallet,
   } = useSmartWallet();
+
+  // Get token address from environment
+  const tokenAddress = process.env.REACT_APP_ERC20_TOKEN_ADDRESS || '';
+
+  // Get ERC20 balance for smart wallet
   const {
-    executeTransaction,
-    executeBatchTransactions,
+    data: smartWalletERC20Balance,
+    isLoading: isSmartWalletERC20Loading,
+    refetch: refetchSmartWalletERC20,
+  } = useReadContract({
+    address: tokenAddress as `0x${string}`,
+    abi: [
+      {
+        name: 'balanceOf',
+        type: 'function',
+        stateMutability: 'view',
+        inputs: [{ name: 'account', type: 'address' }],
+        outputs: [{ name: '', type: 'uint256' }],
+      },
+    ],
+    functionName: 'balanceOf',
+    args:
+      smartWallet?.address &&
+      (chainId === 11155111 ||
+        chainId === 84532 ||
+        chainId === 10200 ||
+        chainId === 999)
+        ? [smartWallet.address as `0x${string}`]
+        : undefined,
+    query: {
+      enabled:
+        !!tokenAddress &&
+        !!smartWallet?.address &&
+        (chainId === 11155111 ||
+          chainId === 84532 ||
+          chainId === 10200 ||
+          chainId === 999),
+    },
+  });
+
+  // Get token decimals for smart wallet ERC20 balance
+  const { data: smartWalletTokenDecimals } = useReadContract({
+    address: tokenAddress as `0x${string}`,
+    abi: [
+      {
+        name: 'decimals',
+        type: 'function',
+        stateMutability: 'view',
+        inputs: [],
+        outputs: [{ name: '', type: 'uint8' }],
+      },
+    ],
+    functionName: 'decimals',
+    query: {
+      enabled: !!tokenAddress,
+    },
+  });
+  const {
     executeERC20Transfer,
     isExecuting,
     lastTxHash,
@@ -33,12 +94,6 @@ export function Dashboard() {
     clearLastTxHash,
   } = useSmartWalletTransactions();
 
-  const txStatus = useTransactionStatus();
-
-  // State for send token modal
-  const [showSendModal, setShowSendModal] = useState(false);
-  const [recipientAddress, setRecipientAddress] = useState('');
-  const [amount, setAmount] = useState('');
   const [isSwitchingNetwork, setIsSwitchingNetwork] = useState(false);
 
   // State for smart wallet creation
@@ -50,24 +105,9 @@ export function Dashboard() {
   const [erc20Recipient, setErc20Recipient] = useState('');
   const [erc20Amount, setErc20Amount] = useState('');
 
-  // State for batch transaction modal
-  const [showBatchModal, setShowBatchModal] = useState(false);
-  const [batchTransactions, setBatchTransactions] = useState<
-    Array<{
-      to: string;
-      value: string;
-      data: string;
-      description: string;
-    }>
-  >([{ to: '', value: '', data: '', description: '' }]);
-
-  // Get token address from environment
-  const tokenAddress = process.env.REACT_APP_ERC20_TOKEN_ADDRESS || '';
-
   // Auto-refresh smart wallet info when wallet changes
   useEffect(() => {
     if (smartWallet?.address) {
-      console.log('🔄 Smart wallet detected:', smartWallet.address);
       refreshSmartWallet();
     }
   }, [smartWallet?.address, refreshSmartWallet]);
@@ -158,13 +198,7 @@ export function Dashboard() {
           });
 
           // Then try to switch again
-          console.log(
-            '🔄 Attempting to switch to Base Sepolia after adding network...'
-          );
           await switchChain({ chainId: 84532 });
-          console.log(
-            '✅ Successfully switched to Base Sepolia after adding network'
-          );
         }
       } catch (addError) {
         console.error('❌ Failed to add Base Sepolia network:', addError);
@@ -281,17 +315,12 @@ export function Dashboard() {
       if (chainId && chainId !== 999) {
         setIsSwitchingNetwork(true);
         try {
-          console.log('Auto-switching to HyperEVM...');
-          console.log('Current chainId:', chainId);
-          console.log('Target chainId: 999');
           await switchChain({ chainId: 999 });
         } catch (error) {
           console.error('Failed to auto-switch to HyperEVM:', error);
         } finally {
           setIsSwitchingNetwork(false);
         }
-      } else if (chainId === 999) {
-        console.log('✅ Already on HyperEVM (Chain ID: 999)');
       }
     };
 
@@ -316,9 +345,6 @@ export function Dashboard() {
       chainId !== 84532 &&
       chainId !== 10200
     ) {
-      console.log(
-        `Current chain ID: ${chainId} is unsupported, switching to HyperEVM...`
-      );
       switchToHyperEVM();
     }
   }, [chainId, switchToHyperEVM]);
@@ -333,32 +359,52 @@ export function Dashboard() {
     );
   }
 
-  // Show loading state if no wallets are available
+  // Auto-create wallet for authenticated users who don't have a wallet
+  useEffect(() => {
+    const autoCreateWallet = async () => {
+      if (ready && user && wallets.length === 0 && !isCreatingWallet) {
+        console.log('🔄 Auto-creating wallet for authenticated user...');
+        setIsCreatingWallet(true);
+        try {
+          await createWallet();
+          console.log('✅ Wallet created successfully!');
+        } catch (error) {
+          console.error('❌ Failed to auto-create wallet:', error);
+        } finally {
+          setIsCreatingWallet(false);
+        }
+      }
+    };
+
+    autoCreateWallet();
+  }, [ready, user, wallets.length, createWallet, isCreatingWallet]);
+
+  // Show loading state if no wallets are available and we're creating one
   if (wallets.length === 0) {
     return (
       <div className="loading-container">
         <div className="loading-spinner"></div>
-        <p>No wallet available. Please connect a wallet.</p>
+        <p>
+          {isCreatingWallet
+            ? 'Creating your wallet...'
+            : 'No wallet available. Please connect a wallet.'}
+        </p>
       </div>
     );
   }
 
   // Component to display wallet balance
   const WalletBalance = ({ address }: { address: string }) => {
-    console.log('WalletBalance - Current chainId:', chainId);
-    console.log('WalletBalance - Address:', address);
-    console.log(
-      'WalletBalance - Will fetch balance:',
-      chainId === 11155111 || chainId === 84532 || chainId === 10200
-    );
-
     const {
       data: balance,
       isLoading,
       refetch,
     } = useBalance({
       address:
-        chainId === 11155111 || chainId === 84532 || chainId === 10200
+        chainId === 11155111 ||
+        chainId === 84532 ||
+        chainId === 10200 ||
+        chainId === 999
           ? (address as `0x${string}`)
           : undefined,
       chainId:
@@ -368,11 +414,63 @@ export function Dashboard() {
           ? 84532
           : chainId === 10200
           ? 10200
+          : chainId === 999
+          ? 999
           : undefined,
     });
 
-    console.log('WalletBalance - Balance data:', balance);
-    console.log('WalletBalance - Is loading:', isLoading);
+    // Get ERC20 token balance
+    const {
+      data: erc20Balance,
+      isLoading: isERC20Loading,
+      refetch: refetchERC20,
+    } = useReadContract({
+      address: tokenAddress as `0x${string}`,
+      abi: [
+        {
+          name: 'balanceOf',
+          type: 'function',
+          stateMutability: 'view',
+          inputs: [{ name: 'account', type: 'address' }],
+          outputs: [{ name: '', type: 'uint256' }],
+        },
+      ],
+      functionName: 'balanceOf',
+      args:
+        tokenAddress &&
+        (chainId === 11155111 ||
+          chainId === 84532 ||
+          chainId === 10200 ||
+          chainId === 999)
+          ? [address as `0x${string}`]
+          : undefined,
+      query: {
+        enabled:
+          !!tokenAddress &&
+          (chainId === 11155111 ||
+            chainId === 84532 ||
+            chainId === 10200 ||
+            chainId === 999),
+      },
+    });
+
+    // Get token decimals
+    const { data: tokenDecimals } = useReadContract({
+      address: tokenAddress as `0x${string}`,
+      abi: [
+        {
+          name: 'decimals',
+          type: 'function',
+          stateMutability: 'view',
+          inputs: [],
+          outputs: [{ name: '', type: 'uint8' }],
+        },
+      ],
+      functionName: 'decimals',
+      query: {
+        enabled: !!tokenAddress,
+      },
+    });
 
     const formatBalance = (balance: bigint | undefined, decimals: number) => {
       if (!balance) return '0.000000';
@@ -390,75 +488,66 @@ export function Dashboard() {
       if (chainId === 11155111) return 'ETH';
       if (chainId === 84532) return 'ETH';
       if (chainId === 10200) return 'XDAI';
+      if (chainId === 999) return 'ETH';
       return 'ETH';
     };
 
+    // Format ERC20 balance
+    const formattedERC20Balance = erc20Balance
+      ? formatUnits(erc20Balance, tokenDecimals || 18)
+      : '0';
+
+    const isAnyLoading = isLoading || isERC20Loading;
+
     return (
       <div className="wallet-balance">
-        <span className="balance-label">Balance:</span>
-        <span className="balance-value">
-          {chainId !== 999 && chainId !== 11155111 && chainId !== 10200 ? (
-            <span className="network-warning">
-              Switch to HyperEVM, Sepolia, or Gnosis Testnet
+        <span className="balance-label">Balances:</span>
+        <div className="balance-values">
+          <div className="balance-item">
+            <span className="balance-label-small">Native:</span>
+            <span className="balance-value">
+              {chainId !== 999 && chainId !== 11155111 && chainId !== 10200 ? (
+                <span className="network-warning">
+                  Switch to HyperEVM, Sepolia, or Gnosis Testnet
+                </span>
+              ) : isAnyLoading ? (
+                <span className="loading">Loading...</span>
+              ) : (
+                `${formatBalance(balance?.value, balance?.decimals || 18)} ${
+                  balance?.symbol || getTokenSymbol()
+                }`
+              )}
             </span>
-          ) : isLoading ? (
-            <span className="loading">Loading...</span>
-          ) : (
-            `${formatBalance(balance?.value, balance?.decimals || 18)} ${
-              balance?.symbol || getTokenSymbol()
-            }`
+          </div>
+          {tokenAddress && (
+            <div className="balance-item">
+              <span className="balance-label-small">ERC20:</span>
+              <span className="balance-value">
+                {isAnyLoading ? (
+                  <span className="loading">Loading...</span>
+                ) : (
+                  `${parseFloat(formattedERC20Balance).toFixed(6)} TOKEN`
+                )}
+              </span>
+            </div>
           )}
-        </span>
+        </div>
         <button
-          onClick={() => refetch()}
+          onClick={() => {
+            refetch();
+            refetchERC20();
+          }}
           className="refresh-balance-button"
-          title="Refresh balance"
-          disabled={isLoading || (chainId !== 11155111 && chainId !== 10200)}
+          title="Refresh balances"
+          disabled={
+            isAnyLoading ||
+            (chainId !== 999 && chainId !== 11155111 && chainId !== 10200)
+          }
         >
           🔄
         </button>
       </div>
     );
-  };
-
-  const handleSendToken = async () => {
-    if (!recipientAddress || !amount || !smartWallet) return;
-
-    try {
-      // Ensure we're on a supported testnet before sending
-      if (chainId !== 11155111 && chainId !== 10200) {
-        console.log('Switching to Sepolia testnet before transaction...');
-        await switchChain({ chainId: 11155111 });
-        // Wait a moment for the network switch to complete
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-      }
-
-      console.log(`Sending from smart wallet: ${smartWallet.address}`);
-
-      const tokenName = chainId === 10200 ? 'XDAI' : 'ETH';
-
-      await executeTransaction(
-        {
-          to: recipientAddress,
-          value: amount,
-          data: '0x',
-          description: `Send ${amount} ${tokenName} to ${recipientAddress}`,
-        },
-        (txHash) => {
-          console.log('Transaction successful:', txHash);
-          setRecipientAddress('');
-          setAmount('');
-          setShowSendModal(false);
-        },
-        (error) => {
-          console.error('Transaction failed:', error);
-          alert('Transaction failed: ' + error);
-        }
-      );
-    } catch (error) {
-      console.error('Send transaction failed:', error);
-      alert('Transaction failed: ' + (error as Error).message);
-    }
   };
 
   // Function to create a smart wallet
@@ -467,40 +556,18 @@ export function Dashboard() {
     setWalletCreationError('');
 
     try {
-      console.log('Creating smart wallet...');
-
       // Create a new smart wallet (will be Ethereum-based but can work on any EVM chain)
       const newWallet = await createWallet({
         createAdditional: true, // Create additional wallet
       });
 
-      console.log('Smart wallet created:', newWallet);
-      console.log('Wallet chainType:', newWallet.chainType); // This will be "ethereum"
-
       // Force switch to HyperEVM after wallet creation
-      console.log('Switching to HyperEVM...');
       await switchToHyperEVM();
 
       // Wait a moment for the network switch to complete
       await new Promise((resolve) => setTimeout(resolve, 2000));
 
-      // Verify we're on the correct network
-      const currentChainId = chainId;
-      console.log('Current chain ID after switch:', currentChainId);
-
-      if (currentChainId === 11155111) {
-        alert(
-          'Smart wallet created and successfully switched to Sepolia Testnet!'
-        );
-      } else if (currentChainId === 10200) {
-        alert(
-          'Smart wallet created and successfully switched to Gnosis Testnet!'
-        );
-      } else {
-        alert(
-          `Smart wallet created! Note: Network is currently on Chain ID ${currentChainId}. You may need to manually switch to a supported testnet.`
-        );
-      }
+      alert('Smart wallet created successfully!');
     } catch (error) {
       console.error('Failed to create smart wallet:', error);
       setWalletCreationError((error as Error).message);
@@ -525,14 +592,11 @@ export function Dashboard() {
     }
 
     try {
-      console.log('Transferring ERC20 tokens...');
-
       await executeERC20Transfer(
         tokenAddress,
         erc20Recipient,
         erc20Amount,
         (txHash) => {
-          console.log('ERC20 transfer successful:', txHash);
           setErc20Recipient('');
           setErc20Amount('');
           setShowERC20Modal(false);
@@ -545,50 +609,6 @@ export function Dashboard() {
     } catch (error) {
       console.error('Failed to transfer ERC20:', error);
       alert('Failed to transfer ERC20: ' + (error as Error).message);
-    }
-  };
-
-  // Function to handle batch transactions
-  const handleBatchTransactions = async () => {
-    if (!smartWallet) {
-      alert('No smart wallet available');
-      return;
-    }
-
-    const validTransactions = batchTransactions.filter(
-      (tx) => tx.to && (tx.value || tx.data !== '0x')
-    );
-
-    if (validTransactions.length === 0) {
-      alert('Please add at least one valid transaction');
-      return;
-    }
-
-    try {
-      console.log('Executing batch transactions...');
-
-      await executeBatchTransactions(
-        {
-          transactions: validTransactions,
-          description: `Batch of ${validTransactions.length} transactions`,
-        },
-        (txHash) => {
-          console.log('Batch transactions successful:', txHash);
-          setBatchTransactions([
-            { to: '', value: '', data: '', description: '' },
-          ]);
-          setShowBatchModal(false);
-        },
-        (error) => {
-          console.error('Batch transactions failed:', error);
-          alert('Batch transactions failed: ' + error);
-        }
-      );
-    } catch (error) {
-      console.error('Failed to execute batch transactions:', error);
-      alert(
-        'Failed to execute batch transactions: ' + (error as Error).message
-      );
     }
   };
 
@@ -704,7 +724,7 @@ export function Dashboard() {
                     <div className="wallet-type">
                       {wallet.walletClientType === 'privy' ? '🔐' : '🦊'}
                       {wallet.walletClientType === 'privy'
-                        ? 'Embedded Wallet'
+                        ? 'Privy Wallet'
                         : 'MetaMask'}
                     </div>
                     <div className="wallet-address">
@@ -751,7 +771,7 @@ export function Dashboard() {
 
                 {/* Balance Information */}
                 <div className="smart-wallet-balance">
-                  <h4>Balance</h4>
+                  <h4>Balances</h4>
                   <div className="balance-item">
                     <span className="label">
                       {chainId === 10200 ? 'XDAI:' : 'ETH:'}
@@ -763,14 +783,34 @@ export function Dashboard() {
                             chainId === 10200 ? 'XDAI' : 'ETH'
                           }`}
                     </span>
-                    <button
-                      onClick={() => refreshSmartWallet()}
-                      className="refresh-button"
-                      title="Refresh balance"
-                    >
-                      🔄
-                    </button>
                   </div>
+                  {tokenAddress && (
+                    <div className="balance-item">
+                      <span className="label">ERC20:</span>
+                      <span className="value">
+                        {isSmartWalletERC20Loading
+                          ? 'Loading...'
+                          : `${parseFloat(
+                              smartWalletERC20Balance
+                                ? formatUnits(
+                                    smartWalletERC20Balance,
+                                    smartWalletTokenDecimals || 18
+                                  )
+                                : '0'
+                            ).toFixed(6)} TOKEN`}
+                      </span>
+                    </div>
+                  )}
+                  <button
+                    onClick={() => {
+                      refreshSmartWallet();
+                      refetchSmartWalletERC20();
+                    }}
+                    className="refresh-button"
+                    title="Refresh balances"
+                  >
+                    🔄
+                  </button>
                   {smartWalletError && (
                     <div className="balance-error">
                       <small style={{ color: '#dc3545' }}>
@@ -804,24 +844,10 @@ export function Dashboard() {
                 <div className="smart-wallet-actions">
                   <button
                     className="action-button"
-                    onClick={() => setShowSendModal(true)}
-                    title={chainId === 10200 ? 'Send XDAI' : 'Send ETH'}
-                  >
-                    {chainId === 10200 ? 'Send XDAI' : 'Send ETH'}
-                  </button>
-                  <button
-                    className="action-button"
                     onClick={() => setShowERC20Modal(true)}
                     title="Transfer ERC20 tokens"
                   >
                     Transfer ERC20
-                  </button>
-                  <button
-                    className="action-button"
-                    onClick={() => setShowBatchModal(true)}
-                    title="Execute batch transactions"
-                  >
-                    Batch Transactions
                   </button>
                 </div>
               </div>
@@ -904,110 +930,6 @@ export function Dashboard() {
         )}
       </div>
 
-      {/* Send Token Modal */}
-      {showSendModal && (
-        <div className="modal-overlay">
-          <div className="modal">
-            <div className="modal-header">
-              <h2>Send {chainId === 10200 ? 'XDAI' : 'ETH'}</h2>
-              <button
-                className="close-button"
-                onClick={() => setShowSendModal(false)}
-              >
-                ×
-              </button>
-            </div>
-            <div className="modal-content">
-              <div className="input-group">
-                <label htmlFor="recipient">Recipient Address</label>
-                <input
-                  id="recipient"
-                  type="text"
-                  placeholder="0x..."
-                  value={recipientAddress}
-                  onChange={(e) => setRecipientAddress(e.target.value)}
-                  className="modal-input"
-                />
-              </div>
-              <div className="input-group">
-                <label htmlFor="amount">
-                  Amount ({chainId === 10200 ? 'XDAI' : 'ETH'})
-                </label>
-                <input
-                  id="amount"
-                  type="number"
-                  step="0.000001"
-                  placeholder="0.1"
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                  className="modal-input"
-                />
-              </div>
-              <div className="smart-wallet-info-small">
-                <h4>Smart Wallet Info</h4>
-                <p>
-                  <strong>From:</strong>{' '}
-                  {formatAddress(smartWallet?.address || '')}
-                </p>
-                <p>
-                  <strong>Balance:</strong> {smartWalletBalance}{' '}
-                  {chainId === 10200 ? 'XDAI' : 'ETH'}
-                </p>
-              </div>
-              <div className="gas-info">
-                <h4>⚠️ Gas Requirements</h4>
-                <p>
-                  <strong>
-                    You need {chainId === 10200 ? 'XDAI' : 'ETH'} tokens for gas
-                    fees
-                  </strong>{' '}
-                  on {chainId === 10200 ? 'Gnosis' : 'Sepolia'}!
-                </p>
-                <p>
-                  Get testnet tokens from:{' '}
-                  {chainId === 10200 ? (
-                    <a
-                      href="https://gnosis-faucet.com/"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="faucet-link"
-                    >
-                      Gnosis Testnet Faucet ↗
-                    </a>
-                  ) : (
-                    <a
-                      href="https://sepoliafaucet.com/"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="faucet-link"
-                    >
-                      Sepolia Faucet ↗
-                    </a>
-                  )}
-                </p>
-              </div>
-              <div className="modal-actions">
-                <button
-                  className="cancel-button"
-                  onClick={() => setShowSendModal(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  className="send-button"
-                  onClick={handleSendToken}
-                  disabled={isExecuting || !recipientAddress || !amount}
-                >
-                  {isExecuting
-                    ? 'Sending...'
-                    : `Send ${chainId === 10200 ? 'XDAI' : 'ETH'}`}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* ERC20 Transfer Modal */}
       {showERC20Modal && (
         <div className="modal-overlay">
@@ -1063,8 +985,24 @@ export function Dashboard() {
                   {formatAddress(smartWallet?.address || '')}
                 </p>
                 <p>
-                  <strong>Balance:</strong> {smartWalletBalance} XDAI
+                  <strong>Native Balance:</strong> {smartWalletBalance}{' '}
+                  {chainId === 10200 ? 'XDAI' : 'ETH'}
                 </p>
+                {tokenAddress && (
+                  <p>
+                    <strong>ERC20 Balance:</strong>{' '}
+                    {isSmartWalletERC20Loading
+                      ? 'Loading...'
+                      : `${parseFloat(
+                          smartWalletERC20Balance
+                            ? formatUnits(
+                                smartWalletERC20Balance,
+                                smartWalletTokenDecimals || 18
+                              )
+                            : '0'
+                        ).toFixed(6)} TOKEN`}
+                  </p>
+                )}
               </div>
               <div className="gas-info">
                 <h4>⚠️ Important Notes</h4>
@@ -1092,146 +1030,6 @@ export function Dashboard() {
                   disabled={isExecuting || !erc20Recipient || !erc20Amount}
                 >
                   {isExecuting ? 'Transferring...' : 'Transfer ERC20'}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Batch Transaction Modal */}
-      {showBatchModal && (
-        <div className="modal-overlay">
-          <div className="modal large-modal">
-            <div className="modal-header">
-              <h2>Batch Transactions</h2>
-              <button
-                className="close-button"
-                onClick={() => setShowBatchModal(false)}
-              >
-                ×
-              </button>
-            </div>
-            <div className="modal-content">
-              <div className="batch-info">
-                <p>
-                  Execute multiple transactions in a single batch from your
-                  smart wallet.
-                </p>
-              </div>
-
-              {batchTransactions.map((tx, index) => (
-                <div key={index} className="batch-transaction">
-                  <h4>Transaction {index + 1}</h4>
-                  <div className="input-group">
-                    <label>To Address</label>
-                    <input
-                      type="text"
-                      placeholder="0x..."
-                      value={tx.to}
-                      onChange={(e) => {
-                        const newTxs = [...batchTransactions];
-                        newTxs[index].to = e.target.value;
-                        setBatchTransactions(newTxs);
-                      }}
-                      className="modal-input"
-                    />
-                  </div>
-                  <div className="input-group">
-                    <label>Value (XDAI)</label>
-                    <input
-                      type="number"
-                      step="0.000001"
-                      placeholder="0"
-                      value={tx.value}
-                      onChange={(e) => {
-                        const newTxs = [...batchTransactions];
-                        newTxs[index].value = e.target.value;
-                        setBatchTransactions(newTxs);
-                      }}
-                      className="modal-input"
-                    />
-                  </div>
-                  <div className="input-group">
-                    <label>Data (hex)</label>
-                    <input
-                      type="text"
-                      placeholder="0x"
-                      value={tx.data}
-                      onChange={(e) => {
-                        const newTxs = [...batchTransactions];
-                        newTxs[index].data = e.target.value;
-                        setBatchTransactions(newTxs);
-                      }}
-                      className="modal-input"
-                    />
-                  </div>
-                  <div className="input-group">
-                    <label>Description</label>
-                    <input
-                      type="text"
-                      placeholder="Optional description"
-                      value={tx.description}
-                      onChange={(e) => {
-                        const newTxs = [...batchTransactions];
-                        newTxs[index].description = e.target.value;
-                        setBatchTransactions(newTxs);
-                      }}
-                      className="modal-input"
-                    />
-                  </div>
-                  {batchTransactions.length > 1 && (
-                    <button
-                      className="remove-tx-button"
-                      onClick={() => {
-                        const newTxs = batchTransactions.filter(
-                          (_, i) => i !== index
-                        );
-                        setBatchTransactions(newTxs);
-                      }}
-                    >
-                      Remove Transaction
-                    </button>
-                  )}
-                </div>
-              ))}
-
-              <button
-                className="add-tx-button"
-                onClick={() => {
-                  setBatchTransactions([
-                    ...batchTransactions,
-                    { to: '', value: '', data: '', description: '' },
-                  ]);
-                }}
-              >
-                Add Transaction
-              </button>
-
-              <div className="smart-wallet-info-small">
-                <h4>Smart Wallet Info</h4>
-                <p>
-                  <strong>Smart Wallet Address:</strong>{' '}
-                  {formatAddress(smartWallet?.address || '')}
-                </p>
-                <p>
-                  <strong>Balance:</strong> {smartWalletBalance} XDAI
-                </p>
-              </div>
-
-              <div className="modal-actions">
-                <button
-                  className="cancel-button"
-                  onClick={() => setShowBatchModal(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  className="send-button"
-                  onClick={handleBatchTransactions}
-                  disabled={isExecuting}
-                >
-                  {isExecuting ? 'Executing...' : 'Execute Batch'}
                 </button>
               </div>
             </div>

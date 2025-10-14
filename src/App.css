@@ -127,6 +127,18 @@ body {
   box-shadow: 0 8px 20px rgba(103, 111, 255, 0.3);
 }
 
+.google-button {
+  background: white;
+  color: #333;
+  border: 1px solid #dadce0;
+}
+
+.google-button:hover:not(:disabled) {
+  background: #f8f9fa;
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.1);
+}
+
 .login-button:disabled {
   opacity: 0.6;
   cursor: not-allowed;
@@ -440,19 +452,39 @@ body {
 
 .wallet-balance {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 8px;
   margin-top: 8px;
-  padding: 8px 12px;
+  padding: 12px;
   background: #e8f5e8;
   border-radius: 8px;
   border: 1px solid #c3e6c3;
+}
+
+.balance-values {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.balance-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .balance-label {
   font-size: 12px;
   font-weight: 600;
   color: #2d5a2d;
+}
+
+.balance-label-small {
+  font-size: 11px;
+  font-weight: 500;
+  color: #4a6741;
+  min-width: 50px;
 }
 
 .balance-value {
@@ -1325,4 +1357,28 @@ select.modal-input:focus {
 
 .dismiss-btn:hover {
   background: rgba(133, 100, 4, 0.1);
+}
+
+/* Main Login Button Styles */
+.login-button {
+  width: 100%;
+  padding: 16px 24px;
+  background: linear-gradient(135deg, #676fff 0%, #8b5cf6 100%);
+  color: white;
+  border: none;
+  border-radius: 12px;
+  font-size: 18px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.3s ease;
+  box-shadow: 0 4px 15px rgba(103, 111, 255, 0.3);
+}
+
+.login-button:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 20px rgba(103, 111, 255, 0.4);
+}
+
+.login-button:active {
+  transform: translateY(0);
 }
