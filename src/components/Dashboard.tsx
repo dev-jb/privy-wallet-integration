@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { usePrivy } from '@privy-io/react-auth';
 import { useWallets } from '@privy-io/react-auth';
-import { useCreateWallet } from '@privy-io/react-auth';
 import {
   useSwitchChain,
   useChainId,
@@ -16,7 +15,6 @@ import { useSmartWalletTransactions } from '../hooks/useSmartWalletTransactions'
 export function Dashboard() {
   const { user, logout, ready } = usePrivy();
   const { wallets } = useWallets();
-  const { createWallet } = useCreateWallet();
   const { switchChain } = useSwitchChain();
   const chainId = useChainId();
   const { connector } = useAccount();
@@ -97,7 +95,6 @@ export function Dashboard() {
   const [isSwitchingNetwork, setIsSwitchingNetwork] = useState(false);
 
   // State for smart wallet creation
-  const [isCreatingWallet, setIsCreatingWallet] = useState(false);
   const [walletCreationError, setWalletCreationError] = useState('');
 
   // State for ERC20 transfer modal
@@ -359,36 +356,14 @@ export function Dashboard() {
     );
   }
 
-  // Auto-create wallet for authenticated users who don't have a wallet
-  useEffect(() => {
-    const autoCreateWallet = async () => {
-      if (ready && user && wallets.length === 0 && !isCreatingWallet) {
-        console.log('🔄 Auto-creating wallet for authenticated user...');
-        setIsCreatingWallet(true);
-        try {
-          await createWallet();
-          console.log('✅ Wallet created successfully!');
-        } catch (error) {
-          console.error('❌ Failed to auto-create wallet:', error);
-        } finally {
-          setIsCreatingWallet(false);
-        }
-      }
-    };
+  // Note: Wallet creation is handled automatically by Privy's embeddedWallets config
 
-    autoCreateWallet();
-  }, [ready, user, wallets.length, createWallet, isCreatingWallet]);
-
-  // Show loading state if no wallets are available and we're creating one
+  // Show loading state if no wallets are available
   if (wallets.length === 0) {
     return (
       <div className="loading-container">
         <div className="loading-spinner"></div>
-        <p>
-          {isCreatingWallet
-            ? 'Creating your wallet...'
-            : 'No wallet available. Please connect a wallet.'}
-        </p>
+        <p>No wallet available. Please connect a wallet.</p>
       </div>
     );
   }
@@ -550,32 +525,7 @@ export function Dashboard() {
     );
   };
 
-  // Function to create a smart wallet
-  const handleCreateSmartWallet = async () => {
-    setIsCreatingWallet(true);
-    setWalletCreationError('');
-
-    try {
-      // Create a new smart wallet (will be Ethereum-based but can work on any EVM chain)
-      const newWallet = await createWallet({
-        createAdditional: true, // Create additional wallet
-      });
-
-      // Force switch to HyperEVM after wallet creation
-      await switchToHyperEVM();
-
-      // Wait a moment for the network switch to complete
-      await new Promise((resolve) => setTimeout(resolve, 2000));
-
-      alert('Smart wallet created successfully!');
-    } catch (error) {
-      console.error('Failed to create smart wallet:', error);
-      setWalletCreationError((error as Error).message);
-      alert('Failed to create smart wallet: ' + (error as Error).message);
-    } finally {
-      setIsCreatingWallet(false);
-    }
-  };
+  // Note: Smart wallets are created automatically by Privy when needed
 
   // Function to handle ERC20 transfer
   const handleTransferERC20 = async () => {
@@ -853,21 +803,10 @@ export function Dashboard() {
               </div>
             ) : (
               <div className="no-smart-wallet">
-                <p>No smart wallet available</p>
-                <button
-                  onClick={handleCreateSmartWallet}
-                  disabled={isCreatingWallet}
-                  className="create-smart-wallet-button"
-                >
-                  {isCreatingWallet
-                    ? 'Creating Smart Wallet...'
-                    : 'Create Smart Wallet'}
-                </button>
-                {walletCreationError && (
-                  <div className="error-message">
-                    Error: {walletCreationError}
-                  </div>
-                )}
+                <p>
+                  Smart wallet will be created automatically when you perform
+                  your first transaction
+                </p>
               </div>
             )}
           </div>
