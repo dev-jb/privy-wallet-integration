@@ -11,6 +11,8 @@ import {
 import { formatUnits } from 'viem';
 import { useSmartWallet } from '../hooks/useSmartWallet';
 import { useSmartWalletTransactions } from '../hooks/useSmartWalletTransactions';
+import { OnrampTransak } from './OnrampTransak';
+import { fetchSwapTransactions } from '../utils/backend';
 
 export function Dashboard() {
   const { user, logout, ready } = usePrivy();
@@ -25,10 +27,121 @@ export function Dashboard() {
     error: smartWalletError,
     balance: smartWalletBalance,
     refresh: refreshSmartWallet,
+    sendBatchTransactions,
   } = useSmartWallet();
 
   // Get token address from environment
   const tokenAddress = process.env.REACT_APP_ERC20_TOKEN_ADDRESS || '';
+  const hypeToken = (process.env.REACT_APP_HYPE_TOKEN_ADDRESS ||
+    '') as `0x${string}`;
+  const usdt0Token = (process.env.REACT_APP_USDT0_TOKEN_ADDRESS ||
+    '') as `0x${string}`;
+  const hyperevmChainId = Number(
+    process.env.REACT_APP_HYPEREVM_CHAIN_ID || '999'
+  );
+
+  const isHypeNative =
+    !hypeToken || hypeToken === '0x0000000000000000000000000000000000000000';
+
+  const {
+    data: hypeNativeBalance,
+    isLoading: isHypeNativeBalanceLoading,
+    refetch: refetchHypeNativeBalance,
+  } = useBalance({
+    address:
+      smartWallet?.address && isHypeNative && chainId === 999
+        ? (smartWallet.address as `0x${string}`)
+        : undefined,
+    chainId: chainId === 999 ? 999 : undefined,
+    query: {
+      enabled: !!smartWallet?.address && isHypeNative && chainId === 999,
+    },
+  });
+
+  const {
+    data: hypeERC20Balance,
+    isLoading: isHypeERC20BalanceLoading,
+    refetch: refetchHypeERC20Balance,
+  } = useReadContract({
+    address:
+      !isHypeNative && hypeToken ? (hypeToken as `0x${string}`) : undefined,
+    abi: [
+      {
+        name: 'balanceOf',
+        type: 'function',
+        stateMutability: 'view',
+        inputs: [{ name: 'account', type: 'address' }],
+        outputs: [{ name: '', type: 'uint256' }],
+      },
+    ],
+    functionName: 'balanceOf',
+    args:
+      smartWallet?.address && !isHypeNative && hypeToken && chainId === 999
+        ? [smartWallet.address as `0x${string}`]
+        : undefined,
+    query: {
+      enabled:
+        !!hypeToken &&
+        !isHypeNative &&
+        !!smartWallet?.address &&
+        chainId === 999,
+    },
+  });
+
+  // Use native balance if HYPE is native token, otherwise use ERC20 balance
+  const hypeBalance = isHypeNative
+    ? hypeNativeBalance?.value
+    : hypeERC20Balance;
+  const isHypeBalanceLoading = isHypeNative
+    ? isHypeNativeBalanceLoading
+    : isHypeERC20BalanceLoading;
+  const hypeDecimals = isHypeNative ? 18 : 18;
+  const refetchHypeBalance = isHypeNative
+    ? refetchHypeNativeBalance
+    : refetchHypeERC20Balance;
+
+  // Get USDT0 token balance (ERC20 token)
+  const {
+    data: usdt0Balance,
+    isLoading: isUsdt0BalanceLoading,
+    refetch: refetchUsdt0Balance,
+  } = useReadContract({
+    address: usdt0Token,
+    abi: [
+      {
+        name: 'balanceOf',
+        type: 'function',
+        stateMutability: 'view',
+        inputs: [{ name: 'account', type: 'address' }],
+        outputs: [{ name: '', type: 'uint256' }],
+      },
+    ],
+    functionName: 'balanceOf',
+    args:
+      smartWallet?.address && usdt0Token && chainId === 999
+        ? [smartWallet.address as `0x${string}`]
+        : undefined,
+    query: {
+      enabled: !!usdt0Token && !!smartWallet?.address && chainId === 999,
+    },
+  });
+
+  const { data: usdt0Decimals } = useReadContract({
+    address: usdt0Token,
+    abi: [
+      {
+        name: 'decimals',
+        type: 'function',
+        stateMutability: 'view',
+        inputs: [],
+        outputs: [{ name: '', type: 'uint8' }],
+      },
+    ],
+    functionName: 'decimals',
+    query: {
+      enabled: !!usdt0Token,
+    },
+  });
 
   // Get ERC20 balance for smart wallet
   const {
@@ -91,6 +204,179 @@ export function Dashboard() {
     clearError,
     clearLastTxHash,
   } = useSmartWalletTransactions();
+  const [swapLoading, setSwapLoading] = useState(false);
+  const [swapError, setSwapError] = useState<string | null>(null);
+  const [swapTxHash, setSwapTxHash] = useState<string | null>(null);
+  const [swapAmount, setSwapAmount] = useState<string>('');
+
+  const executeSwap = useCallback(async () => {
+    console.log('[Swap] Starting swap execution...');
+
+    if (!smartWallet?.address) {
+      const error = 'No smart wallet connected';
+      console.error('[Swap Error]', error);
+      setSwapError(error);
+      return;
+    }
+
+    // Only validate USDT0 token address (must not be zero address)
+    if (
+      !hypeToken ||
+      !usdt0Token ||
+      (usdt0Token === '0x0000000000000000000000000000000000000000' &&
+        hypeToken === '0x0000000000000000000000000000000000000000')
+    ) {
+      const error = `Invalid token addresses. HYPE is native token (can use 0x0000...0000), but USDT0 must be a valid ERC20 address. Current: HYPE=${
+        hypeToken || 'NOT SET'
+      }, USDT0=${usdt0Token || 'NOT SET'}`;
+      console.error('[Swap Error]', error);
+      setSwapError(error);
+      return;
+    }
+
+    // Validate USDT0 is not zero address (since it's an ERC20 token, not native)
+    if (usdt0Token === '0x0000000000000000000000000000000000000000') {
+      const error =
+        'USDT0 token address cannot be zero address. Please set a valid ERC20 token address.';
+      console.error('[Swap Error]', error);
+      setSwapError(error);
+      return;
+    }
+
+    if (!hypeBalance || hypeBalance === BigInt(0)) {
+      const error =
+        'No HYPE balance to swap. Please ensure you have HYPE tokens in your smart wallet.';
+      console.error('[Swap Error]', error);
+      setSwapError(error);
+      return;
+    }
+
+    // Validate swap amount input
+    const swapAmountNum = parseFloat(swapAmount);
+    if (!swapAmount || isNaN(swapAmountNum) || swapAmountNum <= 0) {
+      const error = 'Please enter a valid swap amount greater than 0';
+      console.error('[Swap Error]', error);
+      setSwapError(error);
+      return;
+    }
+
+    // Convert input amount (ETH) to wei
+    const inputAmountWei = BigInt(Math.floor(swapAmountNum * 1e18));
+    if (inputAmountWei > hypeBalance) {
+      const error = `Insufficient balance. Available: ${formatUnits(
+        hypeBalance,
+        18
+      )} HYPE, Requested: ${swapAmount} HYPE`;
+      console.error('[Swap Error]', error);
+      setSwapError(error);
+      return;
+    }
+
+    const backendUrl = process.env.REACT_APP_BACKEND_URL;
+    if (!backendUrl) {
+      const error =
+        'Backend URL not configured. Please set REACT_APP_BACKEND_URL in .env file.';
+      console.error('[Swap Error]', error);
+      setSwapError(error);
+      return;
+    }
+
+    try {
+      setSwapLoading(true);
+      setSwapError(null);
+      setSwapTxHash(null);
+
+      // Use input amount in wei
+      const amountWei = String(inputAmountWei);
+      console.log('[Swap] Parameters:', {
+        fromToken: hypeToken,
+        toToken: usdt0Token,
+        amountWei,
+        chainId: hyperevmChainId,
+        fromAddress: smartWallet.address,
+        backendUrl,
+      });
+
+      // Call backend to get swap route
+      console.log('[Swap] Calling backend API...');
+      const backendResponse = await fetchSwapTransactions({
+        fromToken: hypeToken,
+        toToken: usdt0Token,
+        amountWei,
+        chainId: hyperevmChainId,
+        fromAddress: smartWallet.address,
+      });
+
+      console.log('[Swap] Backend response:', {
+        transactionCount: backendResponse.transactions.length,
+        routeId: backendResponse.routeId,
+      });
+
+      // Execute transactions via Privy smart wallet (user signs)
+      console.log('[Swap] Executing transactions via Privy smart wallet...');
+      const txHash = await sendBatchTransactions(
+        backendResponse.transactions.map((t) => {
+          // Convert hex value to decimal string (ether units) if value exists
+          // Backend returns value in hex format (e.g., "0x38d7ea4c68000")
+          // parseEther expects decimal string (e.g., "0.001")
+          let valueStr: string | undefined;
+          if (t.value) {
+            // Check if value is hex string
+            if (t.value.startsWith('0x')) {
+              // Convert hex to BigInt (wei), then to ether string
+              const weiValue = BigInt(t.value);
+              valueStr = formatUnits(weiValue, 18); // Convert wei to ether string
+            } else {
+              // Already a decimal string, use as-is
+              valueStr = t.value;
+            }
+          }
+
+          return {
+            to: t.to,
+            data: t.data,
+            value: valueStr,
+          };
+        }),
+        (h: string) => {
+          console.log('[Swap] Transaction submitted:', h);
+          setSwapTxHash(h);
+          // Refresh balances after successful swap
+          setTimeout(() => {
+            refetchHypeBalance();
+            refetchUsdt0Balance();
+            refetchSmartWalletERC20();
+          }, 3000); // Wait 3 seconds for transaction to be indexed
+        },
+        (e: string) => {
+          console.error('[Swap] Transaction error:', e);
+          setSwapError(e);
+        }
+      );
+
+      if (txHash) {
+        console.log('[Swap] Swap completed successfully:', txHash);
+        setSwapTxHash(txHash);
+      }
+    } catch (e: any) {
+      const errorMessage = e?.message || 'Swap failed';
+      console.error('[Swap] Error:', e);
+      setSwapError(errorMessage);
+    } finally {
+      setSwapLoading(false);
+    }
+  }, [
+    smartWallet?.address,
+    hypeToken,
+    usdt0Token,
+    hyperevmChainId,
+    hypeBalance,
+    swapAmount,
+    sendBatchTransactions,
+    refetchHypeBalance,
+    refetchUsdt0Balance,
+    refetchSmartWalletERC20,
+  ]);
 
   const [isSwitchingNetwork, setIsSwitchingNetwork] = useState(false);
 
@@ -635,6 +921,182 @@ export function Dashboard() {
             Logout
           </button>
         </div>
+      </div>
+
+      {/* Onramp: Transak. Not used for now */}
+      <div className="info-card">
+        <h2>Buy Crypto</h2>
+        <OnrampTransak
+          onSuccess={() => {
+            refreshSmartWallet();
+            refetchSmartWalletERC20();
+          }}
+        />
+      </div>
+
+      {/* Swap: HYPE -> USDT0 */}
+      <div className="info-card">
+        <h2>Swap HYPE → USDT0</h2>
+        {(!hypeToken ||
+          !usdt0Token ||
+          usdt0Token === '0x0000000000000000000000000000000000000000') && (
+          <div
+            style={{
+              marginBottom: '16px',
+              padding: '12px',
+              backgroundColor: '#fff3cd',
+              borderRadius: '4px',
+              border: '1px solid #ffc107',
+              color: '#856404',
+            }}
+          >
+            <strong>Configuration Required:</strong>
+            <br />
+            Please set USDT0 token address in your .env file:
+            <br />• REACT_APP_HYPE_TOKEN_ADDRESS (currently:{' '}
+            {hypeToken || 'NOT SET'} - can be 0x0000...0000 for native token)
+            <br />• REACT_APP_USDT0_TOKEN_ADDRESS (currently:{' '}
+            {usdt0Token || 'NOT SET'} - must be valid ERC20 address)
+          </div>
+        )}
+        <div className="smart-wallet-balance">
+          {hypeBalance !== undefined && (
+            <div className="balance-item">
+              <span className="label">HYPE Balance (Native):</span>
+              <span className="value">
+                {isHypeBalanceLoading
+                  ? 'Loading...'
+                  : `${formatUnits(hypeBalance, 18)} HYPE`}
+              </span>
+            </div>
+          )}
+
+          {usdt0Balance !== undefined && (
+            <div className="balance-item" style={{ marginTop: '8px' }}>
+              <span className="label">USDT0 Balance:</span>
+              <span className="value">
+                {isUsdt0BalanceLoading
+                  ? 'Loading...'
+                  : `${formatUnits(usdt0Balance, usdt0Decimals || 18)} USDT0`}
+              </span>
+            </div>
+          )}
+        </div>
+        <div style={{ marginBottom: '16px' }}>
+          <label
+            htmlFor="swap-amount"
+            style={{
+              display: 'block',
+              marginBottom: '8px',
+              fontWeight: 'bold',
+            }}
+          >
+            Swap Amount (HYPE):
+          </label>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <input
+              id="swap-amount"
+              type="number"
+              step="0.000000000000000001"
+              min="0"
+              max={hypeBalance ? formatUnits(hypeBalance, 18) : undefined}
+              placeholder="0.0"
+              value={swapAmount}
+              onChange={(e) => {
+                const value = e.target.value;
+                // Allow empty, numbers, and one decimal point
+                if (value === '' || /^\d*\.?\d*$/.test(value)) {
+                  setSwapAmount(value);
+                  setSwapError(null); // Clear error when user types
+                }
+              }}
+              disabled={
+                swapLoading || !hypeBalance || hypeBalance === BigInt(0)
+              }
+              style={{
+                flex: 1,
+                padding: '10px',
+                fontSize: '16px',
+                border: '1px solid #ddd',
+                borderRadius: '4px',
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => {
+                if (hypeBalance) {
+                  setSwapAmount(formatUnits(hypeBalance, 18));
+                }
+              }}
+              disabled={
+                swapLoading || !hypeBalance || hypeBalance === BigInt(0)
+              }
+              style={{
+                padding: '10px 16px',
+                fontSize: '14px',
+                backgroundColor: '#f0f0f0',
+                border: '1px solid #ddd',
+                borderRadius: '4px',
+                cursor: 'pointer',
+              }}
+            >
+              Max
+            </button>
+          </div>
+          {hypeBalance && (
+            <div style={{ fontSize: '12px', color: '#666', marginTop: '4px' }}>
+              Available: {formatUnits(hypeBalance, 18)} HYPE
+            </div>
+          )}
+        </div>
+
+        <div className="actions-row">
+          <button
+            className="action-button"
+            disabled={
+              swapLoading ||
+              !hypeBalance ||
+              hypeBalance === BigInt(0) ||
+              !hypeToken ||
+              !usdt0Token ||
+              !process.env.REACT_APP_BACKEND_URL ||
+              !swapAmount ||
+              parseFloat(swapAmount) <= 0
+            }
+            onClick={executeSwap}
+          >
+            {swapLoading ? 'Swapping...' : 'Swap HYPE → USDT0'}
+          </button>
+        </div>
+        {swapError && (
+          <div
+            className="error-text"
+            style={{
+              marginTop: '12px',
+              color: '#dc3545',
+              padding: '12px',
+              backgroundColor: '#f8d7da',
+              borderRadius: '4px',
+              border: '1px solid #f5c6cb',
+            }}
+          >
+            <strong>Error:</strong> {swapError}
+          </div>
+        )}
+        {swapTxHash && (
+          <div className="tx-hash" style={{ marginTop: '12px' }}>
+            <span className="label">Swap Tx:</span>
+            <span className="value">{swapTxHash}</span>
+            <a
+              href={`https://hyperevmscan.io/tx/${swapTxHash}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ marginLeft: '8px' }}
+            >
+              View on Explorer ↗
+            </a>
+          </div>
+        )}
       </div>
 
       <div className="dashboard-content">

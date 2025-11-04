@@ -301,6 +301,8 @@ SAFE_PROXY_FACTORY_ADDRESS=0x...
 - `@privy-io/wagmi-connector` - Wallet connection
 - `wagmi` - Ethereum interactions
 - `viem` - Ethereum utilities
+ - `@transak/transak-sdk` - Transak onramp widget
+ - `@lifi/sdk` - LI.FI swap routes
 
 ### Backend
 

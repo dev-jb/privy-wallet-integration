@@ -21,7 +21,9 @@
     "typescript": "^5.9.2",
     "viem": "^2.37.6",
     "wagmi": "^2.16.9",
-    "web-vitals": "^2.1.4"
+    "web-vitals": "^2.1.4",
+    "@lifi/sdk": "^3.13.0",
+    "@transak/transak-sdk": "^4.0.0"
   },
   "scripts": {
     "start": "react-scripts start",
