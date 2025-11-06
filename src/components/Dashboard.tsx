@@ -7,12 +7,16 @@ import {
   useAccount,
   useBalance,
   useReadContract,
+  usePublicClient,
 } from 'wagmi';
-import { formatUnits } from 'viem';
+import { formatUnits, encodeFunctionData, maxUint256 } from 'viem';
 import { useSmartWallet } from '../hooks/useSmartWallet';
 import { useSmartWalletTransactions } from '../hooks/useSmartWalletTransactions';
 import { OnrampTransak } from './OnrampTransak';
-import { fetchSwapTransactions } from '../utils/backend';
+import {
+  fetchSwapTransactions,
+  fetchBridgeTransactions,
+} from '../utils/backend';
 
 export function Dashboard() {
   const { user, logout, ready } = usePrivy();
@@ -20,6 +24,7 @@ export function Dashboard() {
   const { switchChain } = useSwitchChain();
   const chainId = useChainId();
   const { connector } = useAccount();
+  const publicClient = usePublicClient();
   const {
     smartWallet,
     smartWalletInfo,
@@ -36,9 +41,13 @@ export function Dashboard() {
     '') as `0x${string}`;
   const usdt0Token = (process.env.REACT_APP_USDT0_TOKEN_ADDRESS ||
     '') as `0x${string}`;
+  const arbitrumUsdtToken = (process.env
+    .REACT_APP_ARBITRUM_USDT_TOKEN_ADDRESS ||
+    '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9') as `0x${string}`;
   const hyperevmChainId = Number(
     process.env.REACT_APP_HYPEREVM_CHAIN_ID || '999'
   );
+  const arbitrumChainId = 42161;
 
   const isHypeNative =
     !hypeToken || hypeToken === '0x0000000000000000000000000000000000000000';
@@ -209,6 +218,12 @@ export function Dashboard() {
   const [swapTxHash, setSwapTxHash] = useState<string | null>(null);
   const [swapAmount, setSwapAmount] = useState<string>('');
 
+  // Bridge state
+  const [bridgeLoading, setBridgeLoading] = useState(false);
+  const [bridgeError, setBridgeError] = useState<string | null>(null);
+  const [bridgeTxHash, setBridgeTxHash] = useState<string | null>(null);
+  const [bridgeAmount, setBridgeAmount] = useState<string>('');
+
   const executeSwap = useCallback(async () => {
     console.log('[Swap] Starting swap execution...');
 
@@ -350,7 +365,28 @@ export function Dashboard() {
         },
         (e: string) => {
           console.error('[Swap] Transaction error:', e);
-          setSwapError(e);
+
+          // Decode common Solidity error messages for better UX
+          let userFriendlyError = e;
+          if (
+            e.includes('Slippage limit exceeded') ||
+            e.includes('insufficient output amount')
+          ) {
+            userFriendlyError =
+              'Swap failed due to slippage protection. The price moved unfavorably. ' +
+              'Try increasing the slippage tolerance or try again in a moment. ' +
+              `Current slippage: ${(
+                Number(process.env.REACT_APP_LIFI_SLIPPAGE || '0.01') * 100
+              ).toFixed(1)}%`;
+          } else if (e.includes('insufficient balance')) {
+            userFriendlyError =
+              'Insufficient balance for this swap. Please check your token balance.';
+          } else if (e.includes('allowance')) {
+            userFriendlyError =
+              'Token approval required. Please approve the token first.';
+          }
+
+          setSwapError(userFriendlyError);
         }
       );
 
@@ -376,6 +412,317 @@ export function Dashboard() {
     refetchHypeBalance,
     refetchUsdt0Balance,
     refetchSmartWalletERC20,
+  ]);
+
+  const executeBridge = useCallback(async () => {
+    console.log('[Bridge] Starting bridge execution...');
+
+    if (!smartWallet?.address) {
+      const error = 'No smart wallet connected';
+      console.error('[Bridge Error]', error);
+      setBridgeError(error);
+      return;
+    }
+
+    if (
+      !usdt0Token ||
+      usdt0Token === '0x0000000000000000000000000000000000000000'
+    ) {
+      const error = 'USDT0 token address not configured';
+      console.error('[Bridge Error]', error);
+      setBridgeError(error);
+      return;
+    }
+
+    if (!usdt0Balance || usdt0Balance === BigInt(0)) {
+      const error =
+        'No USDT0 balance to bridge. Please ensure you have USDT0 tokens in your smart wallet.';
+      console.error('[Bridge Error]', error);
+      setBridgeError(error);
+      return;
+    }
+
+    // Validate bridge amount input
+    const bridgeAmountNum = parseFloat(bridgeAmount);
+    if (!bridgeAmount || isNaN(bridgeAmountNum) || bridgeAmountNum <= 0) {
+      const error = 'Please enter a valid bridge amount greater than 0';
+      console.error('[Bridge Error]', error);
+      setBridgeError(error);
+      return;
+    }
+
+    // Convert input amount to wei (assuming USDT0 has 18 decimals, adjust if different)
+    const usdt0DecimalsValue = usdt0Decimals || 18;
+    const inputAmountWei = BigInt(
+      Math.floor(bridgeAmountNum * 10 ** usdt0DecimalsValue)
+    );
+    if (inputAmountWei > usdt0Balance) {
+      const error = `Insufficient balance. Available: ${formatUnits(
+        usdt0Balance,
+        usdt0DecimalsValue
+      )} USDT0, Requested: ${bridgeAmount} USDT0`;
+      console.error('[Bridge Error]', error);
+      setBridgeError(error);
+      return;
+    }
+
+    const backendUrl = process.env.REACT_APP_BACKEND_URL;
+    if (!backendUrl) {
+      const error =
+        'Backend URL not configured. Please set REACT_APP_BACKEND_URL in .env file.';
+      console.error('[Bridge Error]', error);
+      setBridgeError(error);
+      return;
+    }
+
+    try {
+      setBridgeLoading(true);
+      setBridgeError(null);
+      setBridgeTxHash(null);
+
+      const amountWei = String(inputAmountWei);
+      console.log('[Bridge] Parameters:', {
+        fromChainId: hyperevmChainId,
+        toChainId: arbitrumChainId,
+        fromToken: usdt0Token,
+        toToken: arbitrumUsdtToken,
+        amountWei,
+        fromAddress: smartWallet.address,
+        backendUrl,
+      });
+
+      // Call backend to get bridge route
+      console.log('[Bridge] Calling backend API...');
+      const backendResponse = await fetchBridgeTransactions({
+        fromChainId: hyperevmChainId,
+        toChainId: arbitrumChainId,
+        fromToken: usdt0Token,
+        toToken: arbitrumUsdtToken,
+        amountWei,
+        fromAddress: smartWallet.address,
+      });
+
+      console.log('[Bridge] Backend response:', {
+        transactionCount: backendResponse.transactions.length,
+        routeId: backendResponse.routeId,
+        estimatedTime: backendResponse.estimatedTime,
+      });
+
+      // Log all transactions for debugging
+      console.log(
+        '[Bridge] All transactions from backend:',
+        backendResponse.transactions.map((t: any, idx: number) => ({
+          index: idx,
+          to: t.to,
+          chainId: t.chainId || 'not specified',
+          hasData: !!t.data,
+          dataLength: t.data?.length || 0,
+          value: t.value || '0x0',
+        }))
+      );
+
+      // Filter transactions for the current chain (HypeEVM - 999)
+      // Cross-chain bridges return transactions for both chains, but we can only execute on the current chain
+      const sourceChainTransactions = backendResponse.transactions.filter(
+        (t: any) => !t.chainId || t.chainId === hyperevmChainId
+      );
+
+      if (sourceChainTransactions.length === 0) {
+        throw new Error(
+          'No transactions found for the source chain. Please ensure you are on HypeEVM network.'
+        );
+      }
+
+      console.log(
+        `[Bridge] Executing ${sourceChainTransactions.length} transaction(s) on source chain (HypeEVM)...`
+      );
+
+      // Log transaction details for debugging
+      console.log(
+        '[Bridge] Source chain transactions:',
+        sourceChainTransactions.map((t: any) => ({
+          to: t.to,
+          dataLength: t.data?.length,
+          value: t.value,
+          chainId: t.chainId,
+          // Check if this looks like an approval transaction
+          isApproval:
+            t.data?.startsWith('0x095ea7b3') ||
+            t.data?.startsWith('0x7af4e1e9'), // approve() or permit() selectors
+        }))
+      );
+
+      // If only 1 transaction is returned, it's likely missing the approval transaction.
+      // This will cause error 0x7939f424 (insufficient allowance) during execution.
+      //
+      // WORKAROUND: If no approval transaction is found, we'll check allowance and add it manually.
+      const firstTx = sourceChainTransactions[0];
+      const isApprovalTx =
+        firstTx.data?.startsWith('0x095ea7b3') ||
+        firstTx.data?.startsWith('0x7af4e1e9');
+
+      // If no approval transaction found, check if we need to add one
+      if (!isApprovalTx && sourceChainTransactions.length === 1) {
+        console.warn(
+          '[Bridge] No approval transaction found. Checking allowance and adding if needed...'
+        );
+
+        // The bridge contract is the "to" address of the first transaction
+        const bridgeContract = firstTx.to as `0x${string}`;
+
+        // Check current allowance using public client
+        if (!publicClient) {
+          throw new Error('Public client not available');
+        }
+
+        const currentAllowance = await publicClient.readContract({
+          address: usdt0Token as `0x${string}`,
+          abi: [
+            {
+              name: 'allowance',
+              type: 'function',
+              stateMutability: 'view',
+              inputs: [
+                { name: 'owner', type: 'address' },
+                { name: 'spender', type: 'address' },
+              ],
+              outputs: [{ name: '', type: 'uint256' }],
+            },
+          ],
+          functionName: 'allowance',
+          args: [smartWallet.address as `0x${string}`, bridgeContract],
+        });
+
+        const requiredAmount = inputAmountWei;
+        const allowance = currentAllowance || BigInt(0);
+
+        console.log('[Bridge] Allowance check:', {
+          bridgeContract,
+          currentAllowance: allowance.toString(),
+          requiredAmount: requiredAmount.toString(),
+          sufficient: allowance >= requiredAmount,
+        });
+
+        // If allowance is insufficient, add approval transaction
+        if (allowance < requiredAmount) {
+          console.log(
+            '[Bridge] Insufficient allowance. Adding approval transaction...'
+          );
+
+          // Create approval transaction: approve(bridgeContract, amount)
+          const approvalData = encodeFunctionData({
+            abi: [
+              {
+                name: 'approve',
+                type: 'function',
+                stateMutability: 'nonpayable',
+                inputs: [
+                  { name: 'spender', type: 'address' },
+                  { name: 'amount', type: 'uint256' },
+                ],
+                outputs: [{ name: '', type: 'bool' }],
+              },
+            ],
+            functionName: 'approve',
+            args: [bridgeContract, maxUint256], // Approve max for future transactions
+          });
+
+          // Prepend approval transaction to the batch
+          sourceChainTransactions.unshift({
+            to: usdt0Token,
+            data: approvalData,
+            value: '0x0',
+            chainId: hyperevmChainId,
+          });
+
+          console.log(
+            '[Bridge] Added approval transaction. Total transactions:',
+            sourceChainTransactions.length
+          );
+        }
+      }
+
+      // Execute transactions via Privy smart wallet (user signs)
+      // Note: If the route includes approval transactions, they should be executed first.
+      // The backend should include all necessary transactions (approvals + bridge execution).
+      const txHash = await sendBatchTransactions(
+        sourceChainTransactions.map((t: any) => {
+          // Convert hex value to decimal string if value exists
+          let valueStr: string | undefined;
+          if (t.value) {
+            if (t.value.startsWith('0x')) {
+              const weiValue = BigInt(t.value);
+              valueStr = formatUnits(weiValue, 18);
+            } else {
+              valueStr = t.value;
+            }
+          }
+
+          return {
+            to: t.to,
+            data: t.data,
+            value: valueStr,
+          };
+        }),
+        (h: string) => {
+          console.log('[Bridge] Bridge transaction submitted:', h);
+          setBridgeTxHash(h);
+          // Refresh balances after successful bridge initiation
+          setTimeout(() => {
+            refetchUsdt0Balance();
+            refetchSmartWalletERC20();
+          }, 3000);
+        },
+        (e: string) => {
+          console.error('[Bridge] Bridge transaction error:', e);
+
+          // Decode common Solidity error messages for better UX
+          let userFriendlyError = e;
+
+          // Check for custom error selector 0x7939f424 or other common bridge errors
+          if (e.includes('0x7939f424') || e.includes('7939f424')) {
+            userFriendlyError =
+              'Bridge transaction failed. This could be due to:\n' +
+              '1. Missing token approval - The bridge may need approval to spend your USDT0\n' +
+              '2. Route expired - Please try getting a fresh bridge route\n' +
+              '3. Invalid bridge parameters - The route may no longer be valid\n\n' +
+              'Try refreshing the bridge route and ensure you have sufficient balance and approvals.';
+          }
+          setBridgeError(userFriendlyError);
+        }
+      );
+
+      if (txHash) {
+        console.log('[Bridge] Bridge initiated successfully:', txHash);
+        setBridgeTxHash(txHash);
+        if (backendResponse.estimatedTime) {
+          console.log(
+            `[Bridge] Estimated bridge time: ${Math.round(
+              backendResponse.estimatedTime
+            )} seconds`
+          );
+        }
+      }
+    } catch (e: any) {
+      const errorMessage = e?.message || 'Bridge failed';
+      console.error('[Bridge] Error:', e);
+      setBridgeError(errorMessage);
+    } finally {
+      setBridgeLoading(false);
+    }
+  }, [
+    smartWallet?.address,
+    usdt0Token,
+    arbitrumUsdtToken,
+    hyperevmChainId,
+    arbitrumChainId,
+    usdt0Balance,
+    usdt0Decimals,
+    bridgeAmount,
+    sendBatchTransactions,
+    refetchUsdt0Balance,
+    refetchSmartWalletERC20,
+    publicClient,
   ]);
 
   const [isSwitchingNetwork, setIsSwitchingNetwork] = useState(false);
@@ -587,6 +934,8 @@ export function Dashboard() {
         return 'Gnosis';
       case 10200:
         return 'Gnosis Testnet';
+      case 42161:
+        return 'Arbitrum One';
       default:
         return `Chain ${chainId}`;
     }
@@ -866,48 +1215,7 @@ export function Dashboard() {
             >
               {getNetworkName(chainId)} (ID: {chainId})
             </span>
-            <div className="network-switch-buttons">
-              <button
-                onClick={switchToHyperEVM}
-                className={`switch-network-button ${
-                  chainId === 999 ? 'active' : ''
-                }`}
-                title="Switch to HyperEVM Mainnet"
-                disabled={isSwitchingNetwork}
-              >
-                {isSwitchingNetwork ? 'Switching...' : 'Switch to HyperEVM'}
-              </button>
-              <button
-                onClick={switchToSepolia}
-                className={`switch-network-button ${
-                  chainId === 11155111 ? 'active' : ''
-                }`}
-                title="Switch to Sepolia Testnet"
-                disabled={isSwitchingNetwork}
-              >
-                {isSwitchingNetwork ? 'Switching...' : 'Switch to Sepolia'}
-              </button>
-              <button
-                onClick={switchToBaseSepolia}
-                className={`switch-network-button ${
-                  chainId === 84532 ? 'active' : ''
-                }`}
-                title="Switch to Base Sepolia"
-                disabled={isSwitchingNetwork}
-              >
-                {isSwitchingNetwork ? 'Switching...' : 'Switch to Base Sepolia'}
-              </button>
-              <button
-                onClick={switchToGnosis}
-                className={`switch-network-button ${
-                  chainId === 10200 ? 'active' : ''
-                }`}
-                title="Switch to Gnosis Testnet"
-                disabled={isSwitchingNetwork}
-              >
-                {isSwitchingNetwork ? 'Switching...' : 'Switch to Gnosis'}
-              </button>
-            </div>
+
             {isSwitchingNetwork &&
               (chainId === 11155111 ||
                 chainId === 84532 ||
@@ -1089,6 +1397,194 @@ export function Dashboard() {
             <span className="value">{swapTxHash}</span>
             <a
               href={`https://hyperevmscan.io/tx/${swapTxHash}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ marginLeft: '8px' }}
+            >
+              View on Explorer ↗
+            </a>
+          </div>
+        )}
+      </div>
+
+      {/* Bridge: USDT0 (HypeEVM) → USDT (Arbitrum) */}
+      <div className="info-card">
+        <h2>Bridge USDT0 → USDT (Arbitrum)</h2>
+        {(!usdt0Token ||
+          usdt0Token === '0x0000000000000000000000000000000000000000') && (
+          <div
+            style={{
+              marginBottom: '16px',
+              padding: '12px',
+              backgroundColor: '#fff3cd',
+              borderRadius: '4px',
+              border: '1px solid #ffc107',
+              color: '#856404',
+            }}
+          >
+            <strong>Configuration Required:</strong>
+            <br />
+            Please set USDT0 token address in your .env file:
+            <br />• REACT_APP_USDT0_TOKEN_ADDRESS (currently:{' '}
+            {usdt0Token || 'NOT SET'})
+            <br />• REACT_APP_ARBITRUM_USDT_TOKEN_ADDRESS (currently:{' '}
+            {arbitrumUsdtToken || 'NOT SET'} - defaults to{' '}
+            {arbitrumUsdtToken || '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9'})
+          </div>
+        )}
+        <div className="smart-wallet-balance">
+          {usdt0Balance !== undefined && (
+            <div className="balance-item">
+              <span className="label">USDT0 Balance (HypeEVM):</span>
+              <span className="value">
+                {isUsdt0BalanceLoading
+                  ? 'Loading...'
+                  : `${formatUnits(usdt0Balance, usdt0Decimals || 18)} USDT0`}
+              </span>
+            </div>
+          )}
+        </div>
+        <div style={{ marginBottom: '16px' }}>
+          <label
+            htmlFor="bridge-amount"
+            style={{
+              display: 'block',
+              marginBottom: '8px',
+              fontWeight: 'bold',
+            }}
+          >
+            Bridge Amount (USDT0):
+          </label>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <input
+              id="bridge-amount"
+              type="number"
+              step="0.000000000000000001"
+              min="0"
+              max={
+                usdt0Balance
+                  ? formatUnits(usdt0Balance, usdt0Decimals || 18)
+                  : undefined
+              }
+              placeholder="0.0"
+              value={bridgeAmount}
+              onChange={(e) => {
+                const value = e.target.value;
+                if (value === '' || /^\d*\.?\d*$/.test(value)) {
+                  setBridgeAmount(value);
+                  setBridgeError(null);
+                }
+              }}
+              disabled={
+                bridgeLoading || !usdt0Balance || usdt0Balance === BigInt(0)
+              }
+              style={{
+                flex: 1,
+                padding: '10px',
+                fontSize: '16px',
+                border: '1px solid #ddd',
+                borderRadius: '4px',
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => {
+                if (usdt0Balance) {
+                  setBridgeAmount(
+                    formatUnits(usdt0Balance, usdt0Decimals || 18)
+                  );
+                }
+              }}
+              disabled={
+                bridgeLoading || !usdt0Balance || usdt0Balance === BigInt(0)
+              }
+              style={{
+                padding: '10px 16px',
+                fontSize: '14px',
+                backgroundColor: '#f0f0f0',
+                border: '1px solid #ddd',
+                borderRadius: '4px',
+                cursor: 'pointer',
+              }}
+            >
+              Max
+            </button>
+          </div>
+          {usdt0Balance && (
+            <div style={{ fontSize: '12px', color: '#666', marginTop: '4px' }}>
+              Available: {formatUnits(usdt0Balance, usdt0Decimals || 18)} USDT0
+            </div>
+          )}
+          <div
+            style={{
+              fontSize: '12px',
+              color: '#666',
+              marginTop: '8px',
+              padding: '8px',
+              backgroundColor: '#e7f3ff',
+              borderRadius: '4px',
+            }}
+          >
+            <strong>Bridge Info:</strong> This will bridge USDT0 from HypeEVM to
+            USDT on Arbitrum. The bridge may take a few minutes to complete.
+            You'll receive USDT on Arbitrum which can be used for offramping.
+          </div>
+        </div>
+
+        <div className="actions-row">
+          <button
+            className="action-button"
+            disabled={
+              bridgeLoading ||
+              !usdt0Balance ||
+              usdt0Balance === BigInt(0) ||
+              !usdt0Token ||
+              !arbitrumUsdtToken ||
+              !bridgeAmount ||
+              parseFloat(bridgeAmount) <= 0 ||
+              chainId !== 999
+            }
+            onClick={executeBridge}
+          >
+            {bridgeLoading ? 'Bridging...' : 'Bridge USDT0 → USDT (Arbitrum)'}
+          </button>
+        </div>
+        {chainId !== 999 && (
+          <div
+            style={{
+              marginTop: '12px',
+              padding: '12px',
+              backgroundColor: '#fff3cd',
+              borderRadius: '4px',
+              border: '1px solid #ffc107',
+              color: '#856404',
+            }}
+          >
+            <strong>Warning:</strong> Please switch to HypeEVM network (Chain
+            ID: 999) to bridge tokens.
+          </div>
+        )}
+        {bridgeError && (
+          <div
+            className="error-text"
+            style={{
+              marginTop: '12px',
+              color: '#dc3545',
+              padding: '12px',
+              backgroundColor: '#f8d7da',
+              borderRadius: '4px',
+              border: '1px solid #f5c6cb',
+            }}
+          >
+            <strong>Error:</strong> {bridgeError}
+          </div>
+        )}
+        {bridgeTxHash && (
+          <div className="tx-hash" style={{ marginTop: '12px' }}>
+            <span className="label">Bridge Tx:</span>
+            <span className="value">{bridgeTxHash}</span>
+            <a
+              href={`https://explorer.hyperevm.com/tx/${bridgeTxHash}`}
               target="_blank"
               rel="noopener noreferrer"
               style={{ marginLeft: '8px' }}

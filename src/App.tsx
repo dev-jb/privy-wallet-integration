@@ -142,6 +142,32 @@ const hyperevmMainnet = defineChain({
   testnet: false,
 });
 
+const arbitrumOne = defineChain({
+  id: 42161,
+  name: 'Arbitrum One',
+  network: 'arbitrum',
+  nativeCurrency: {
+    decimals: 18,
+    name: 'Ethereum',
+    symbol: 'ETH',
+  },
+  rpcUrls: {
+    default: {
+      http: ['https://arb1.arbitrum.io/rpc'],
+    },
+    public: {
+      http: ['https://arb1.arbitrum.io/rpc'],
+    },
+  },
+  blockExplorers: {
+    default: {
+      name: 'Arbiscan',
+      url: 'https://arbiscan.io',
+    },
+  },
+  testnet: false,
+});
+
 const config = createConfig({
   chains: [
     hyperevmMainnet,
@@ -149,6 +175,7 @@ const config = createConfig({
     baseSepolia,
     gnosisTestnet,
     gnosisMainnet,
+    arbitrumOne,
   ], // HyperEVM first as default
   transports: {
     [hyperevmMainnet.id]: http(),
@@ -156,6 +183,7 @@ const config = createConfig({
     [baseSepolia.id]: http(),
     [gnosisTestnet.id]: http(),
     [gnosisMainnet.id]: http(),
+    [arbitrumOne.id]: http(),
   },
   // Force the default chain to be HyperEVM mainnet
   ssr: false,
@@ -194,6 +222,7 @@ function App() {
           baseSepolia,
           gnosisTestnet,
           gnosisMainnet,
+          arbitrumOne,
         ],
       }}
     >

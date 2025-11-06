@@ -11,12 +11,32 @@ export interface SwapParams {
   amount: string; // in wei
 }
 
+export interface BridgeParams {
+  fromChainId: number; // HypeEVM (999)
+  toChainId: number; // Arbitrum (42161)
+  fromToken: Address; // USDT0 on HypeEVM
+  toToken: Address; // USDT on Arbitrum
+  fromAddress: Address; // smart wallet address
+  toAddress?: Address; // recipient, defaults to fromAddress
+  amount: string; // in wei
+}
+
 export interface PreparedSwap {
   transactions: Array<{
     to: Address;
     data: `0x${string}`;
     value?: string;
   }>;
+}
+
+export interface PreparedBridge {
+  transactions: Array<{
+    to: Address;
+    data: `0x${string}`;
+    value?: string;
+  }>;
+  routeId?: string;
+  estimatedTime?: number; // Estimated bridge time in seconds
 }
 
 export async function prepareSwap(params: SwapParams): Promise<PreparedSwap> {
