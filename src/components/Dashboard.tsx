@@ -224,6 +224,15 @@ export function Dashboard() {
   const [bridgeTxHash, setBridgeTxHash] = useState<string | null>(null);
   const [bridgeAmount, setBridgeAmount] = useState<string>('');
 
+  // Reset allowances state
+  const [resetAllowanceLoading, setResetAllowanceLoading] = useState(false);
+  const [resetAllowanceError, setResetAllowanceError] = useState<string | null>(
+    null
+  );
+  const [resetAllowanceTxHash, setResetAllowanceTxHash] = useState<
+    string | null
+  >(null);
+
   const executeSwap = useCallback(async () => {
     console.log('[Swap] Starting swap execution...');
 
@@ -552,23 +561,37 @@ export function Dashboard() {
         }))
       );
 
-      // If only 1 transaction is returned, it's likely missing the approval transaction.
-      // This will cause error 0x7939f424 (insufficient allowance) during execution.
-      //
-      // WORKAROUND: If no approval transaction is found, we'll check allowance and add it manually.
-      const firstTx = sourceChainTransactions[0];
-      const isApprovalTx =
-        firstTx.data?.startsWith('0x095ea7b3') ||
-        firstTx.data?.startsWith('0x7af4e1e9');
+      // Check if ANY transaction in the batch is an approval transaction
+      // The backend should include approval transactions if needed, but we'll add one if missing
+      const hasApprovalTx = sourceChainTransactions.some(
+        (t: any) =>
+          t.data?.startsWith('0x095ea7b3') || // approve() selector
+          t.data?.startsWith('0x7af4e1e9') // permit() selector
+      );
 
-      // If no approval transaction found, check if we need to add one
-      if (!isApprovalTx && sourceChainTransactions.length === 1) {
+      console.log('[Bridge] Approval check:', {
+        totalTransactions: sourceChainTransactions.length,
+        hasApprovalTx,
+      });
+
+      // If no approval transaction found in the batch, check if we need to add one
+      if (!hasApprovalTx) {
         console.warn(
-          '[Bridge] No approval transaction found. Checking allowance and adding if needed...'
+          '[Bridge] No approval transaction found in batch. Checking allowance and adding if needed...'
         );
 
-        // The bridge contract is the "to" address of the first transaction
-        const bridgeContract = firstTx.to as `0x${string}`;
+        // Find the bridge contract address from the bridge execution transaction
+        // It should be the transaction that's NOT an approval (usually the last one or the one with bridge data)
+        const bridgeTx =
+          sourceChainTransactions.find(
+            (t: any) =>
+              !t.data?.startsWith('0x095ea7b3') &&
+              !t.data?.startsWith('0x7af4e1e9')
+          ) || sourceChainTransactions[sourceChainTransactions.length - 1];
+
+        const bridgeContract = bridgeTx.to as `0x${string}`;
+
+        console.log('[Bridge] Bridge contract address:', bridgeContract);
 
         // Check current allowance using public client
         if (!publicClient) {
@@ -723,6 +746,176 @@ export function Dashboard() {
     refetchUsdt0Balance,
     refetchSmartWalletERC20,
     publicClient,
+  ]);
+
+  // Function to reset token allowances (for testing)
+  const resetAllowances = useCallback(async () => {
+    console.log('[Reset Allowances] Starting allowance reset...');
+
+    if (!smartWallet?.address) {
+      const error = 'No smart wallet connected';
+      console.error('[Reset Allowances Error]', error);
+      setResetAllowanceError(error);
+      return;
+    }
+
+    if (
+      !usdt0Token ||
+      usdt0Token === '0x0000000000000000000000000000000000000000'
+    ) {
+      const error = 'USDT0 token address not configured';
+      console.error('[Reset Allowances Error]', error);
+      setResetAllowanceError(error);
+      return;
+    }
+
+    if (!publicClient) {
+      const error = 'Public client not available';
+      console.error('[Reset Allowances Error]', error);
+      setResetAllowanceError(error);
+      return;
+    }
+
+    try {
+      setResetAllowanceLoading(true);
+      setResetAllowanceError(null);
+      setResetAllowanceTxHash(null);
+
+      // Common LI.FI bridge contracts that might have allowances
+      // The main LI.FI relay contract on HypeEVM
+      const bridgeContracts = [
+        '0x0a0758d937d1059c356D4714e57F5df0239bce1A', // LI.FI relay contract (from bridge response)
+      ];
+
+      console.log(
+        '[Reset Allowances] Checking allowances for contracts:',
+        bridgeContracts
+      );
+
+      const resetTransactions: Array<{
+        to: `0x${string}`;
+        data: `0x${string}`;
+        value?: string;
+      }> = [];
+
+      // Check each contract's allowance and add reset transaction if needed
+      for (const contract of bridgeContracts) {
+        try {
+          const allowance = await publicClient.readContract({
+            address: usdt0Token as `0x${string}`,
+            abi: [
+              {
+                name: 'allowance',
+                type: 'function',
+                stateMutability: 'view',
+                inputs: [
+                  { name: 'owner', type: 'address' },
+                  { name: 'spender', type: 'address' },
+                ],
+                outputs: [{ name: '', type: 'uint256' }],
+              },
+            ],
+            functionName: 'allowance',
+            args: [
+              smartWallet.address as `0x${string}`,
+              contract as `0x${string}`,
+            ],
+          });
+
+          if (allowance > BigInt(0)) {
+            console.log(
+              `[Reset Allowances] Found allowance for ${contract}: ${allowance.toString()}`
+            );
+
+            // Create approval transaction with 0 amount to reset allowance
+            const approvalData = encodeFunctionData({
+              abi: [
+                {
+                  name: 'approve',
+                  type: 'function',
+                  stateMutability: 'nonpayable',
+                  inputs: [
+                    { name: 'spender', type: 'address' },
+                    { name: 'amount', type: 'uint256' },
+                  ],
+                  outputs: [{ name: '', type: 'bool' }],
+                },
+              ],
+              functionName: 'approve',
+              args: [contract as `0x${string}`, BigInt(0)], // Reset to 0
+            });
+
+            resetTransactions.push({
+              to: usdt0Token,
+              data: approvalData,
+              // No value field needed for ERC20 approval (it's 0)
+            });
+          } else {
+            console.log(
+              `[Reset Allowances] No allowance found for ${contract}`
+            );
+          }
+        } catch (error) {
+          console.warn(
+            `[Reset Allowances] Error checking allowance for ${contract}:`,
+            error
+          );
+        }
+      }
+
+      if (resetTransactions.length === 0) {
+        console.log('[Reset Allowances] No allowances to reset');
+        setResetAllowanceError('No active allowances found to reset');
+        return;
+      }
+
+      console.log(
+        `[Reset Allowances] Resetting ${resetTransactions.length} allowance(s)...`
+      );
+
+      // Execute reset transactions
+      const txHash = await sendBatchTransactions(
+        resetTransactions.map((t) => ({
+          to: t.to,
+          data: t.data,
+          // value is undefined for ERC20 approvals (no native token transfer needed)
+        })),
+        (h: string) => {
+          console.log('[Reset Allowances] Reset transaction submitted:', h);
+          setResetAllowanceTxHash(h);
+          // Refresh balances after successful reset
+          setTimeout(() => {
+            refetchUsdt0Balance();
+            refetchSmartWalletERC20();
+          }, 3000);
+        },
+        (e: string) => {
+          console.error('[Reset Allowances] Reset transaction error:', e);
+          setResetAllowanceError(e);
+        }
+      );
+
+      if (txHash) {
+        console.log(
+          '[Reset Allowances] Allowances reset successfully:',
+          txHash
+        );
+        setResetAllowanceTxHash(txHash);
+      }
+    } catch (e: any) {
+      const errorMessage = e?.message || 'Failed to reset allowances';
+      console.error('[Reset Allowances] Error:', e);
+      setResetAllowanceError(errorMessage);
+    } finally {
+      setResetAllowanceLoading(false);
+    }
+  }, [
+    smartWallet?.address,
+    usdt0Token,
+    publicClient,
+    sendBatchTransactions,
+    refetchUsdt0Balance,
+    refetchSmartWalletERC20,
   ]);
 
   const [isSwitchingNetwork, setIsSwitchingNetwork] = useState(false);
@@ -1593,6 +1786,97 @@ export function Dashboard() {
             </a>
           </div>
         )}
+
+        {/* Testing: Reset Allowances Button */}
+        <div
+          style={{
+            marginTop: '20px',
+            padding: '12px',
+            backgroundColor: '#f8f9fa',
+            borderRadius: '4px',
+            border: '1px solid #dee2e6',
+          }}
+        >
+          <div
+            style={{
+              marginBottom: '8px',
+              fontSize: '14px',
+              color: '#6c757d',
+              fontWeight: 'bold',
+            }}
+          >
+            🧪 Testing Tools
+          </div>
+          <button
+            type="button"
+            onClick={resetAllowances}
+            disabled={
+              resetAllowanceLoading ||
+              !smartWallet?.address ||
+              !usdt0Token ||
+              chainId !== 999
+            }
+            style={{
+              padding: '8px 16px',
+              fontSize: '14px',
+              backgroundColor: resetAllowanceLoading ? '#6c757d' : '#dc3545',
+              color: 'white',
+              border: 'none',
+              borderRadius: '4px',
+              cursor: resetAllowanceLoading ? 'not-allowed' : 'pointer',
+              fontWeight: 'bold',
+            }}
+            title="Reset all USDT0 token allowances to 0 (for testing approval functionality)"
+          >
+            {resetAllowanceLoading
+              ? 'Resetting...'
+              : 'Reset All Allowances (Testing)'}
+          </button>
+          {resetAllowanceError && (
+            <div
+              style={{
+                marginTop: '8px',
+                color: '#dc3545',
+                fontSize: '12px',
+                padding: '8px',
+                backgroundColor: '#f8d7da',
+                borderRadius: '4px',
+                border: '1px solid #f5c6cb',
+              }}
+            >
+              <strong>Error:</strong> {resetAllowanceError}
+            </div>
+          )}
+          {resetAllowanceTxHash && (
+            <div className="tx-hash" style={{ marginTop: '8px' }}>
+              <span className="label" style={{ fontSize: '12px' }}>
+                Reset Tx:
+              </span>
+              <span className="value" style={{ fontSize: '12px' }}>
+                {resetAllowanceTxHash}
+              </span>
+              <a
+                href={`https://explorer.hyperevm.com/tx/${resetAllowanceTxHash}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ marginLeft: '8px', fontSize: '12px' }}
+              >
+                View on Explorer ↗
+              </a>
+            </div>
+          )}
+          <div
+            style={{
+              marginTop: '8px',
+              fontSize: '11px',
+              color: '#6c757d',
+              fontStyle: 'italic',
+            }}
+          >
+            This will reset all USDT0 token allowances to 0 for bridge
+            contracts. Use this to test the approval flow.
+          </div>
+        </div>
       </div>
 
       <div className="dashboard-content">
