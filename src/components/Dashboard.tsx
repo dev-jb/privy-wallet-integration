@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { usePrivy } from '@privy-io/react-auth';
 import { useWallets } from '@privy-io/react-auth';
 import {
@@ -9,9 +9,17 @@ import {
   useReadContract,
   usePublicClient,
 } from 'wagmi';
-import { formatUnits, encodeFunctionData, maxUint256 } from 'viem';
+import {
+  formatUnits,
+  encodeFunctionData,
+  maxUint256,
+  createPublicClient,
+  http,
+  defineChain,
+} from 'viem';
 import { useSmartWallet } from '../hooks/useSmartWallet';
 import { useSmartWalletTransactions } from '../hooks/useSmartWalletTransactions';
+import { useSmartWallets } from '@privy-io/react-auth/smart-wallets';
 import { OnrampTransak } from './OnrampTransak';
 import {
   fetchSwapTransactions,
@@ -35,6 +43,9 @@ export function Dashboard() {
     sendBatchTransactions,
   } = useSmartWallet();
 
+  // Get getClientForChain from useSmartWallets for chain-specific transactions
+  const { getClientForChain } = useSmartWallets();
+
   // Get token address from environment
   const tokenAddress = process.env.REACT_APP_ERC20_TOKEN_ADDRESS || '';
   const hypeToken = (process.env.REACT_APP_HYPE_TOKEN_ADDRESS ||
@@ -44,10 +55,15 @@ export function Dashboard() {
   const arbitrumUsdtToken = (process.env
     .REACT_APP_ARBITRUM_USDT_TOKEN_ADDRESS ||
     '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9') as `0x${string}`;
+  const usdcBaseToken = (process.env.REACT_APP_USDC_BASE_TOKEN_ADDRESS ||
+    '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913') as `0x${string}`; // USDC on Base mainnet
+  const usdcHyperevmToken = (process.env
+    .REACT_APP_USDC_HYPEREVM_TOKEN_ADDRESS || '') as `0x${string}`;
   const hyperevmChainId = Number(
     process.env.REACT_APP_HYPEREVM_CHAIN_ID || '999'
   );
   const arbitrumChainId = 42161;
+  const baseChainId = 8453; // Base mainnet
 
   const isHypeNative =
     !hypeToken || hypeToken === '0x0000000000000000000000000000000000000000';
@@ -152,6 +168,98 @@ export function Dashboard() {
     },
   });
 
+  // Get USDC token balance on Base
+  // Note: We query Base balance even if current chainId is not Base
+  // This allows us to check balance without switching chains
+  const {
+    data: usdcBaseBalance,
+    isLoading: isUsdcBaseBalanceLoading,
+    refetch: refetchUsdcBaseBalance,
+  } = useReadContract({
+    address: usdcBaseToken,
+    chainId: baseChainId, // Explicitly specify Base chainId
+    abi: [
+      {
+        name: 'balanceOf',
+        type: 'function',
+        stateMutability: 'view',
+        inputs: [{ name: 'account', type: 'address' }],
+        outputs: [{ name: '', type: 'uint256' }],
+      },
+    ],
+    functionName: 'balanceOf',
+    args:
+      smartWallet?.address && usdcBaseToken
+        ? [smartWallet.address as `0x${string}`]
+        : undefined,
+    query: {
+      enabled: !!usdcBaseToken && !!smartWallet?.address,
+    },
+  });
+
+  const { data: usdcBaseDecimals } = useReadContract({
+    address: usdcBaseToken,
+    abi: [
+      {
+        name: 'decimals',
+        type: 'function',
+        stateMutability: 'view',
+        inputs: [],
+        outputs: [{ name: '', type: 'uint8' }],
+      },
+    ],
+    functionName: 'decimals',
+    query: {
+      enabled: !!usdcBaseToken && chainId === baseChainId,
+    },
+  });
+
+  // Get USDC token balance on HyperEVM
+  const {
+    data: usdcHyperevmBalance,
+    isLoading: isUsdcHyperevmBalanceLoading,
+    refetch: refetchUsdcHyperevmBalance,
+  } = useReadContract({
+    address: usdcHyperevmToken,
+    abi: [
+      {
+        name: 'balanceOf',
+        type: 'function',
+        stateMutability: 'view',
+        inputs: [{ name: 'account', type: 'address' }],
+        outputs: [{ name: '', type: 'uint256' }],
+      },
+    ],
+    functionName: 'balanceOf',
+    args:
+      smartWallet?.address && usdcHyperevmToken && chainId === hyperevmChainId
+        ? [smartWallet.address as `0x${string}`]
+        : undefined,
+    query: {
+      enabled:
+        !!usdcHyperevmToken &&
+        !!smartWallet?.address &&
+        chainId === hyperevmChainId,
+    },
+  });
+
+  const { data: usdcHyperevmDecimals } = useReadContract({
+    address: usdcHyperevmToken,
+    abi: [
+      {
+        name: 'decimals',
+        type: 'function',
+        stateMutability: 'view',
+        inputs: [],
+        outputs: [{ name: '', type: 'uint8' }],
+      },
+    ],
+    functionName: 'decimals',
+    query: {
+      enabled: !!usdcHyperevmToken && chainId === hyperevmChainId,
+    },
+  });
+
   // Get ERC20 balance for smart wallet
   const {
     data: smartWalletERC20Balance,
@@ -232,6 +340,24 @@ export function Dashboard() {
   const [resetAllowanceTxHash, setResetAllowanceTxHash] = useState<
     string | null
   >(null);
+
+  // USDC Bridge state (Base -> HyperEVM)
+  const [usdcBridgeLoading, setUsdcBridgeLoading] = useState(false);
+  const [usdcBridgeError, setUsdcBridgeError] = useState<string | null>(null);
+  const [usdcBridgeTxHash, setUsdcBridgeTxHash] = useState<string | null>(null);
+  const [usdcBridgeTxChainId, setUsdcBridgeTxChainId] = useState<number | null>(
+    null
+  );
+  const [usdcBridgeAmount, setUsdcBridgeAmount] = useState<string>('');
+  const [showUsdcBridgeModal, setShowUsdcBridgeModal] = useState(false);
+
+  // Ref to track chainId for async operations
+  const chainIdRef = useRef<number>(chainId);
+
+  // Update chainIdRef when chainId changes
+  useEffect(() => {
+    chainIdRef.current = chainId;
+  }, [chainId]);
 
   const executeSwap = useCallback(async () => {
     console.log('[Swap] Starting swap execution...');
@@ -748,6 +874,1455 @@ export function Dashboard() {
     publicClient,
   ]);
 
+  const switchToBase = useCallback(async () => {
+    setIsSwitchingNetwork(true);
+    try {
+      // First try to switch to Base mainnet
+      await switchChain({ chainId: 8453 }); // Base mainnet
+    } catch (error) {
+      console.error('Failed to switch to Base:', error);
+
+      // If switching fails, try to add the network first
+      try {
+        if (connector && 'addChain' in connector) {
+          await (connector as any).addChain({
+            chainId: 8453,
+            name: 'Base',
+            nativeCurrency: {
+              name: 'Ethereum',
+              symbol: 'ETH',
+              decimals: 18,
+            },
+            rpcUrls: {
+              default: {
+                http: [
+                  'https://base-mainnet.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8',
+                ],
+              },
+            },
+            blockExplorers: {
+              default: {
+                name: 'BaseScan',
+                url: 'https://basescan.org',
+              },
+            },
+          });
+
+          // Then try to switch again
+          await switchChain({ chainId: 8453 });
+        }
+      } catch (addError) {
+        console.error('Failed to add Base network:', addError);
+      }
+    } finally {
+      setIsSwitchingNetwork(false);
+    }
+  }, [switchChain, connector]);
+
+  const switchToHyperEVM = useCallback(async () => {
+    setIsSwitchingNetwork(true);
+    try {
+      // First try to switch to HyperEVM mainnet
+      await switchChain({ chainId: 999 }); // HyperEVM mainnet
+    } catch (error) {
+      console.error('Failed to switch to HyperEVM:', error);
+
+      // If switching fails, try to add the network first
+      try {
+        if (connector && 'addChain' in connector) {
+          await (connector as any).addChain({
+            chainId: 999,
+            name: 'HyperEVM Mainnet',
+            nativeCurrency: {
+              name: 'Ethereum',
+              symbol: 'ETH',
+              decimals: 18,
+            },
+            rpcUrls: {
+              default: { http: ['https://rpc.hyperliquid.xyz/evm'] },
+            },
+            blockExplorers: {
+              default: {
+                name: 'HyperEVM Explorer',
+                url: 'https://explorer.hyperevm.com',
+              },
+            },
+          });
+
+          // Then try to switch again
+          await switchChain({ chainId: 999 });
+        }
+      } catch (addError) {
+        console.error('Failed to add HyperEVM network:', addError);
+      }
+    } finally {
+      setIsSwitchingNetwork(false);
+    }
+  }, [switchChain, connector]);
+
+  // Function to bridge USDC from Base to HyperEVM
+  const executeUsdcBridge = useCallback(async () => {
+    console.log('[USDC Bridge] Starting bridge execution...');
+    console.log('[USDC Bridge] Initial chainId (hook):', chainId);
+    console.log('[USDC Bridge] Initial chainId (ref):', chainIdRef.current);
+    console.log('[USDC Bridge] Target baseChainId:', baseChainId);
+
+    // No need to switch chains - we'll use getClientForChain to get a Base chain client
+    // This is the recommended approach for Privy smart wallets
+    console.log(
+      '[USDC Bridge] Using getClientForChain - no chain switching needed'
+    );
+
+    if (!smartWallet?.address) {
+      const error = 'No smart wallet connected';
+      console.error('[USDC Bridge Error]', error);
+      setUsdcBridgeError(error);
+      return;
+    }
+
+    if (
+      !usdcBaseToken ||
+      usdcBaseToken === '0x0000000000000000000000000000000000000000'
+    ) {
+      const error = 'USDC Base token address not configured';
+      console.error('[USDC Bridge Error]', error);
+      setUsdcBridgeError(error);
+      return;
+    }
+
+    if (
+      !usdcHyperevmToken ||
+      usdcHyperevmToken === '0x0000000000000000000000000000000000000000'
+    ) {
+      const error = 'USDC HyperEVM token address not configured';
+      console.error('[USDC Bridge Error]', error);
+      setUsdcBridgeError(error);
+      return;
+    }
+
+    // Check balance - log details for debugging
+    console.log('[USDC Bridge] Balance check details:');
+    console.log('[USDC Bridge] Smart wallet address:', smartWallet.address);
+    console.log('[USDC Bridge] Current chainId (hook):', chainId);
+    console.log('[USDC Bridge] Base chainId:', baseChainId);
+    console.log('[USDC Bridge] USDC Base token address:', usdcBaseToken);
+    console.log('[USDC Bridge] USDC Base balance (raw):', usdcBaseBalance);
+    console.log(
+      '[USDC Bridge] USDC Base balance (formatted):',
+      usdcBaseBalance
+        ? formatUnits(usdcBaseBalance, usdcBaseDecimals || 6)
+        : 'undefined/null'
+    );
+    console.log('[USDC Bridge] USDC Base decimals:', usdcBaseDecimals);
+
+    if (!usdcBaseBalance || usdcBaseBalance === BigInt(0)) {
+      const balanceStr = usdcBaseBalance
+        ? formatUnits(usdcBaseBalance, usdcBaseDecimals || 6)
+        : '0';
+      const error = `No USDC balance to bridge. Smart wallet: ${smartWallet.address}, Balance: ${balanceStr} USDC, ChainId: ${chainId} (need ${baseChainId}). Please ensure you have USDC tokens in your smart wallet on Base.`;
+      console.error('[USDC Bridge Error]', error);
+      setUsdcBridgeError(error);
+      return;
+    }
+
+    // Validate bridge amount input
+    const bridgeAmountNum = parseFloat(usdcBridgeAmount);
+    if (!usdcBridgeAmount || isNaN(bridgeAmountNum) || bridgeAmountNum <= 0) {
+      const error = 'Please enter a valid bridge amount greater than 0';
+      console.error('[USDC Bridge Error]', error);
+      setUsdcBridgeError(error);
+      return;
+    }
+
+    // Convert input amount to wei (USDC has 6 decimals)
+    const usdcDecimalsValue = usdcBaseDecimals || 6;
+    const inputAmountWei = BigInt(
+      Math.floor(bridgeAmountNum * 10 ** usdcDecimalsValue)
+    );
+    // Check balance
+    if (usdcBaseBalance !== undefined && inputAmountWei > usdcBaseBalance) {
+      const error = `Insufficient balance. Available: ${formatUnits(
+        usdcBaseBalance,
+        usdcDecimalsValue
+      )} USDC, Requested: ${usdcBridgeAmount} USDC`;
+      console.error('[USDC Bridge Error]', error);
+      setUsdcBridgeError(error);
+      return;
+    }
+
+    const backendUrl = process.env.REACT_APP_BACKEND_URL;
+    if (!backendUrl) {
+      const error =
+        'Backend URL not configured. Please set REACT_APP_BACKEND_URL in .env file.';
+      console.error('[USDC Bridge Error]', error);
+      setUsdcBridgeError(error);
+      return;
+    }
+
+    try {
+      setUsdcBridgeLoading(true);
+      setUsdcBridgeError(null);
+      setUsdcBridgeTxHash(null);
+
+      const amountWei = String(inputAmountWei);
+      console.log('[USDC Bridge] Parameters:', {
+        fromChainId: baseChainId,
+        toChainId: hyperevmChainId,
+        fromToken: usdcBaseToken,
+        toToken: usdcHyperevmToken,
+        amountWei,
+        fromAddress: smartWallet.address,
+        backendUrl,
+      });
+
+      // Call backend to get bridge route with auto-slippage retry mechanism
+      // Start with configured slippage and increase if transaction fails
+      const baseSlippage = Number(
+        process.env.REACT_APP_LIFI_SLIPPAGE || '0.005'
+      );
+      const slippageSteps = [
+        baseSlippage,
+        baseSlippage * 2,
+        baseSlippage * 4,
+        0.05,
+      ]; // 0.5%, 1%, 2%, 5%
+      let backendResponse: any = null;
+      let lastError: any = null;
+
+      // Try with increasing slippage until we succeed or run out of attempts
+      for (
+        let slippageAttempt = 0;
+        slippageAttempt < slippageSteps.length;
+        slippageAttempt++
+      ) {
+        const currentSlippage = slippageSteps[slippageAttempt];
+        console.log(
+          `[USDC Bridge] Attempt ${slippageAttempt + 1}/${
+            slippageSteps.length
+          } with slippage:`,
+          {
+            slippage: currentSlippage,
+            slippagePercent: currentSlippage * 100,
+          }
+        );
+
+        try {
+          backendResponse = await fetchBridgeTransactions({
+            fromChainId: baseChainId,
+            toChainId: hyperevmChainId,
+            fromToken: usdcBaseToken,
+            toToken: usdcHyperevmToken,
+            amountWei,
+            fromAddress: smartWallet.address,
+            slippage: currentSlippage,
+          });
+
+          // If we got a response, break out of the loop
+          if (
+            backendResponse &&
+            backendResponse.transactions &&
+            backendResponse.transactions.length > 0
+          ) {
+            console.log(
+              `[USDC Bridge] Successfully fetched route with ${
+                currentSlippage * 100
+              }% slippage`
+            );
+            break;
+          }
+        } catch (fetchError: any) {
+          console.warn(
+            `[USDC Bridge] Failed to fetch route with ${
+              currentSlippage * 100
+            }% slippage:`,
+            fetchError
+          );
+          lastError = fetchError;
+
+          // If this is not the last attempt, continue to next slippage level
+          if (slippageAttempt < slippageSteps.length - 1) {
+            console.log(`[USDC Bridge] Retrying with higher slippage...`);
+            continue;
+          } else {
+            // Last attempt failed, throw the error
+            throw fetchError;
+          }
+        }
+      }
+
+      if (!backendResponse) {
+        throw (
+          lastError ||
+          new Error('Failed to fetch bridge route with any slippage tolerance')
+        );
+      }
+
+      console.log('[USDC Bridge] Backend response:', {
+        transactionCount: backendResponse.transactions.length,
+        stepsCount: (backendResponse as any).steps?.length || 0,
+        routeId: backendResponse.routeId,
+        estimatedTime: backendResponse.estimatedTime,
+      });
+
+      // Process steps sequentially according to li.fi documentation
+      // Each step should be completed before moving to the next one
+      const steps = (backendResponse as any).steps || [];
+
+      if (steps.length === 0) {
+        // Fallback to flat transactions array if steps are not available
+        console.warn(
+          '[USDC Bridge] No steps found, falling back to flat transactions array'
+        );
+        const sourceChainTransactions = backendResponse.transactions.filter(
+          (t: any) => !t.chainId || t.chainId === baseChainId
+        );
+        if (sourceChainTransactions.length === 0) {
+          throw new Error(
+            'No transactions found for the source chain. Please ensure you are on Base network.'
+          );
+        }
+        // Continue with existing logic for flat transactions
+      } else {
+        console.log(
+          `[USDC Bridge] Found ${steps.length} step(s) to execute sequentially`
+        );
+
+        // Execute each step sequentially
+        for (let stepIndex = 0; stepIndex < steps.length; stepIndex++) {
+          const step = steps[stepIndex];
+          const stepTransactions = step.transactions || [];
+
+          console.log(
+            `[USDC Bridge] Executing Step ${stepIndex + 1}/${steps.length}:`,
+            {
+              stepId: step.stepId,
+              tool: step.tool,
+              fromChainId: step.fromChainId,
+              toChainId: step.toChainId,
+              transactionCount: stepTransactions.length,
+            }
+          );
+
+          if (stepTransactions.length === 0) {
+            console.warn(
+              `[USDC Bridge] Step ${
+                stepIndex + 1
+              } has no transactions, skipping`
+            );
+            continue;
+          }
+
+          // Get the chain client for this step's chain
+          const stepChainId = step.fromChainId;
+          console.log(
+            `[USDC Bridge] Step ${stepIndex + 1} requires chain ${stepChainId}`
+          );
+
+          let stepChainClient;
+          try {
+            stepChainClient = await getClientForChain({ id: stepChainId });
+            console.log(
+              `[USDC Bridge] Step ${
+                stepIndex + 1
+              } chain client obtained successfully`
+            );
+          } catch (clientError: any) {
+            const error = `Failed to get chain client for step ${
+              stepIndex + 1
+            } (chain ${stepChainId}): ${
+              clientError?.message || 'Unknown error'
+            }`;
+            console.error('[USDC Bridge Error]', error, clientError);
+            setUsdcBridgeError(error);
+            setUsdcBridgeLoading(false);
+            return;
+          }
+
+          if (!stepChainClient) {
+            const error = `Failed to get chain client for step ${
+              stepIndex + 1
+            }`;
+            console.error('[USDC Bridge Error]', error);
+            setUsdcBridgeError(error);
+            setUsdcBridgeLoading(false);
+            return;
+          }
+
+          // Check if approval is needed for this step
+          const stepHasApprovalTx = stepTransactions.some(
+            (t: any) =>
+              t.data?.startsWith('0x095ea7b3') || // approve() selector
+              t.data?.startsWith('0x7af4e1e9') // permit() selector
+          );
+
+          console.log(
+            `[USDC Bridge] Step ${stepIndex + 1} has approval transaction:`,
+            stepHasApprovalTx
+          );
+
+          // Check ETH balance for this step's chain
+          try {
+            const stepChain = defineChain({
+              id: stepChainId,
+              name:
+                stepChainId === baseChainId
+                  ? 'Base'
+                  : stepChainId === hyperevmChainId
+                  ? 'HyperEVM'
+                  : `Chain ${stepChainId}`,
+              network: stepChainId === baseChainId ? 'base' : 'unknown',
+              nativeCurrency: {
+                decimals: 18,
+                name: 'Ethereum',
+                symbol: 'ETH',
+              },
+              rpcUrls: {
+                default: {
+                  http:
+                    stepChainId === baseChainId
+                      ? [
+                          'https://base-mainnet.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8',
+                        ]
+                      : stepChainId === hyperevmChainId
+                      ? ['https://rpc.hyperliquid.xyz/evm']
+                      : [],
+                },
+                public: {
+                  http:
+                    stepChainId === baseChainId
+                      ? [
+                          'https://base-mainnet.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8',
+                        ]
+                      : stepChainId === hyperevmChainId
+                      ? ['https://rpc.hyperliquid.xyz/evm']
+                      : [],
+                },
+              },
+            });
+
+            const stepPublicClient = createPublicClient({
+              chain: stepChain,
+              transport: http(),
+            });
+
+            const stepEthBalance = await stepPublicClient.getBalance({
+              address: smartWallet.address as `0x${string}`,
+            });
+
+            console.log(
+              `[USDC Bridge] Step ${
+                stepIndex + 1
+              } ETH balance on chain ${stepChainId}:`,
+              {
+                raw: stepEthBalance.toString(),
+                formatted: formatUnits(stepEthBalance, 18),
+              }
+            );
+
+            // Calculate total ETH value needed from step transactions
+            const stepTotalValueNeeded = stepTransactions.reduce(
+              (sum: bigint, t: any) => {
+                if (
+                  t.value &&
+                  typeof t.value === 'string' &&
+                  t.value.startsWith('0x')
+                ) {
+                  const hexValue = t.value.toLowerCase();
+                  if (hexValue !== '0x0' && hexValue !== '0x') {
+                    return sum + BigInt(hexValue);
+                  }
+                }
+                return sum;
+              },
+              BigInt(0)
+            );
+
+            console.log(
+              `[USDC Bridge] Step ${stepIndex + 1} total ETH value needed:`,
+              {
+                raw: stepTotalValueNeeded.toString(),
+                formatted: formatUnits(stepTotalValueNeeded, 18),
+              }
+            );
+
+            if (stepEthBalance < stepTotalValueNeeded) {
+              const error = `Insufficient ETH balance on chain ${stepChainId} for Step ${
+                stepIndex + 1
+              }. Required: ${formatUnits(
+                stepTotalValueNeeded,
+                18
+              )} ETH, Available: ${formatUnits(
+                stepEthBalance,
+                18
+              )} ETH. Please add ETH to your wallet.`;
+              console.error('[USDC Bridge Error]', error);
+              setUsdcBridgeError(error);
+              setUsdcBridgeLoading(false);
+              return;
+            }
+          } catch (balanceError: any) {
+            console.warn(
+              `[USDC Bridge] Failed to check ETH balance for Step ${
+                stepIndex + 1
+              }:`,
+              balanceError
+            );
+            // Continue anyway - the transaction will fail with a clear error if balance is insufficient
+          }
+
+          // Check allowance and add approval if needed
+          // Step 1: Bridge on Base - needs approval for USDC Base token
+          // Step 2: Swap on HyperEVM - needs approval for the token received from bridge
+          if (!stepHasApprovalTx) {
+            console.log(
+              `[USDC Bridge] Step ${
+                stepIndex + 1
+              } - No approval transaction found, checking allowance on Base chain...`
+            );
+            try {
+              // Find the contract address that needs approval (the transaction that's not an approval)
+              const contractTx =
+                stepTransactions.find(
+                  (t: any) =>
+                    !t.data?.startsWith('0x095ea7b3') &&
+                    !t.data?.startsWith('0x7af4e1e9')
+                ) || stepTransactions[stepTransactions.length - 1];
+
+              const spenderContract = contractTx.to as `0x${string}`;
+              console.log(
+                `[USDC Bridge] Step ${stepIndex + 1} spender contract address:`,
+                spenderContract
+              );
+
+              // Determine which token needs approval based on the step
+              let tokenAddress: string;
+
+              if (stepIndex === 0 && stepChainId === baseChainId) {
+                // Step 1: Bridge on Base - approve USDC Base token
+                tokenAddress = usdcBaseToken;
+                console.log(
+                  `[USDC Bridge] Step ${
+                    stepIndex + 1
+                  } - Checking approval for USDC Base token`
+                );
+              } else if (stepIndex === 1 && stepChainId === hyperevmChainId) {
+                // Step 2: Swap on HyperEVM - approve the token received from bridge (fromToken)
+                tokenAddress = step.fromToken || usdcHyperevmToken;
+                console.log(
+                  `[USDC Bridge] Step ${
+                    stepIndex + 1
+                  } - Checking approval for token:`,
+                  tokenAddress
+                );
+              } else {
+                // For other steps, try to infer from step data
+                tokenAddress = step.fromToken || '';
+                console.log(
+                  `[USDC Bridge] Step ${
+                    stepIndex + 1
+                  } - Checking approval for token:`,
+                  tokenAddress
+                );
+              }
+
+              if (
+                !tokenAddress ||
+                tokenAddress === '0x0000000000000000000000000000000000000000'
+              ) {
+                console.warn(
+                  `[USDC Bridge] Step ${
+                    stepIndex + 1
+                  } - Cannot determine token address for approval check`
+                );
+              } else {
+                // Create a public client for this step's chain
+                const stepChainConfig = defineChain({
+                  id: stepChainId,
+                  name:
+                    stepChainId === baseChainId
+                      ? 'Base'
+                      : stepChainId === hyperevmChainId
+                      ? 'HyperEVM'
+                      : `Chain ${stepChainId}`,
+                  network: stepChainId === baseChainId ? 'base' : 'unknown',
+                  nativeCurrency: {
+                    decimals: 18,
+                    name: 'Ethereum',
+                    symbol: 'ETH',
+                  },
+                  rpcUrls: {
+                    default: {
+                      http:
+                        stepChainId === baseChainId
+                          ? [
+                              'https://base-mainnet.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8',
+                            ]
+                          : stepChainId === hyperevmChainId
+                          ? ['https://rpc.hyperliquid.xyz/evm']
+                          : [],
+                    },
+                    public: {
+                      http:
+                        stepChainId === baseChainId
+                          ? [
+                              'https://base-mainnet.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8',
+                            ]
+                          : stepChainId === hyperevmChainId
+                          ? ['https://rpc.hyperliquid.xyz/evm']
+                          : [],
+                    },
+                  },
+                });
+
+                const stepPublicClient = createPublicClient({
+                  chain: stepChainConfig,
+                  transport: http(),
+                });
+
+                // Get token balance to determine required amount
+                let requiredAmount = inputAmountWei;
+                try {
+                  const tokenBalance = await stepPublicClient.readContract({
+                    address: tokenAddress as `0x${string}`,
+                    abi: [
+                      {
+                        name: 'balanceOf',
+                        type: 'function',
+                        stateMutability: 'view',
+                        inputs: [{ name: 'account', type: 'address' }],
+                        outputs: [{ name: '', type: 'uint256' }],
+                      },
+                    ],
+                    functionName: 'balanceOf',
+                    args: [smartWallet.address as `0x${string}`],
+                  });
+
+                  // Use the full balance for approval (or a large amount)
+                  requiredAmount = tokenBalance || maxUint256;
+                  console.log(
+                    `[USDC Bridge] Step ${stepIndex + 1} token balance:`,
+                    tokenBalance?.toString()
+                  );
+                } catch (balanceError) {
+                  console.warn(
+                    `[USDC Bridge] Step ${
+                      stepIndex + 1
+                    } - Could not get token balance, using maxUint256 for approval`
+                  );
+                  requiredAmount = maxUint256;
+                }
+
+                const currentAllowance = await stepPublicClient.readContract({
+                  address: tokenAddress as `0x${string}`,
+                  abi: [
+                    {
+                      name: 'allowance',
+                      type: 'function',
+                      stateMutability: 'view',
+                      inputs: [
+                        { name: 'owner', type: 'address' },
+                        { name: 'spender', type: 'address' },
+                      ],
+                      outputs: [{ name: '', type: 'uint256' }],
+                    },
+                  ],
+                  functionName: 'allowance',
+                  args: [smartWallet.address as `0x${string}`, spenderContract],
+                });
+
+                const allowance = currentAllowance || BigInt(0);
+
+                console.log(
+                  `[USDC Bridge] Step ${stepIndex + 1} current allowance:`,
+                  allowance.toString()
+                );
+                console.log(
+                  `[USDC Bridge] Step ${stepIndex + 1} required amount:`,
+                  requiredAmount.toString()
+                );
+
+                if (allowance < requiredAmount) {
+                  console.log(
+                    `[USDC Bridge] Step ${
+                      stepIndex + 1
+                    } - Insufficient allowance, adding approval transaction...`
+                  );
+                  const approvalData = encodeFunctionData({
+                    abi: [
+                      {
+                        name: 'approve',
+                        type: 'function',
+                        stateMutability: 'nonpayable',
+                        inputs: [
+                          { name: 'spender', type: 'address' },
+                          { name: 'amount', type: 'uint256' },
+                        ],
+                        outputs: [{ name: '', type: 'bool' }],
+                      },
+                    ],
+                    functionName: 'approve',
+                    args: [spenderContract, maxUint256],
+                  });
+
+                  stepTransactions.unshift({
+                    to: tokenAddress,
+                    data: approvalData,
+                    value: '0x0',
+                    chainId: stepChainId,
+                  });
+                  console.log(
+                    `[USDC Bridge] Step ${
+                      stepIndex + 1
+                    } - Approval transaction added for token ${tokenAddress}`
+                  );
+                } else {
+                  console.log(
+                    `[USDC Bridge] Step ${stepIndex + 1} - Sufficient allowance`
+                  );
+                }
+              }
+            } catch (error: any) {
+              console.error(
+                `[USDC Bridge] Step ${
+                  stepIndex + 1
+                } - Failed to check allowance:`,
+                error
+              );
+              console.warn(
+                `[USDC Bridge] Step ${
+                  stepIndex + 1
+                } - Proceeding without allowance check - transaction may fail if approval is needed`
+              );
+            }
+          }
+
+          // Prepare transactions for this step
+          const stepCalls = stepTransactions.map((t: any, txIndex: number) => {
+            let valueBigInt: bigint = BigInt(0);
+
+            if (t.value) {
+              if (typeof t.value === 'string' && t.value.startsWith('0x')) {
+                const hexValue = t.value.toLowerCase();
+                if (hexValue !== '0x0' && hexValue !== '0x') {
+                  valueBigInt = BigInt(hexValue);
+                }
+              }
+            }
+
+            console.log(
+              `[USDC Bridge] Step ${stepIndex + 1}, Transaction ${
+                txIndex + 1
+              }:`,
+              {
+                to: t.to,
+                value: valueBigInt.toString(),
+                valueHex: `0x${valueBigInt.toString(16)}`,
+                chainId: t.chainId || stepChainId,
+              }
+            );
+
+            return {
+              to: t.to as `0x${string}`,
+              data: (t.data || '0x') as `0x${string}`,
+              value: valueBigInt,
+            };
+          });
+
+          // Execute transactions for this step
+          console.log(
+            `[USDC Bridge] Executing Step ${stepIndex + 1} transactions...`
+          );
+          let stepTxHash: string;
+          try {
+            stepTxHash = await stepChainClient.sendTransaction(
+              { calls: stepCalls },
+              {
+                uiOptions: {
+                  showWalletUIs: false,
+                },
+              }
+            );
+            console.log(
+              `[USDC Bridge] Step ${stepIndex + 1} transaction submitted:`,
+              stepTxHash
+            );
+
+            // Store the transaction hash (for the first step, this is the bridge tx)
+            if (stepIndex === 0) {
+              setUsdcBridgeTxHash(stepTxHash);
+              setUsdcBridgeTxChainId(stepChainId);
+            }
+
+            // For the first step (bridge), wait for it to complete and verify success before proceeding
+            if (stepIndex === 0 && steps.length > 1) {
+              console.log(
+                `[USDC Bridge] Waiting for Step ${
+                  stepIndex + 1
+                } (bridge) to complete before executing Step ${
+                  stepIndex + 2
+                }...`
+              );
+
+              // Wait for transaction to be mined and check receipt
+              try {
+                const stepChainConfig = defineChain({
+                  id: stepChainId,
+                  name:
+                    stepChainId === baseChainId
+                      ? 'Base'
+                      : stepChainId === hyperevmChainId
+                      ? 'HyperEVM'
+                      : `Chain ${stepChainId}`,
+                  network: stepChainId === baseChainId ? 'base' : 'unknown',
+                  nativeCurrency: {
+                    decimals: 18,
+                    name: 'Ethereum',
+                    symbol: 'ETH',
+                  },
+                  rpcUrls: {
+                    default: {
+                      http:
+                        stepChainId === baseChainId
+                          ? [
+                              'https://base-mainnet.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8',
+                            ]
+                          : stepChainId === hyperevmChainId
+                          ? ['https://rpc.hyperliquid.xyz/evm']
+                          : [],
+                    },
+                    public: {
+                      http:
+                        stepChainId === baseChainId
+                          ? [
+                              'https://base-mainnet.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8',
+                            ]
+                          : stepChainId === hyperevmChainId
+                          ? ['https://rpc.hyperliquid.xyz/evm']
+                          : [],
+                    },
+                  },
+                });
+
+                const stepPublicClient = createPublicClient({
+                  chain: stepChainConfig,
+                  transport: http(),
+                });
+
+                // Wait for transaction receipt
+                console.log(`[USDC Bridge] Waiting for transaction receipt...`);
+                const receipt =
+                  await stepPublicClient.waitForTransactionReceipt({
+                    hash: stepTxHash as `0x${string}`,
+                    timeout: 120000, // 2 minutes timeout
+                  });
+
+                console.log(
+                  `[USDC Bridge] Step ${stepIndex + 1} transaction receipt:`,
+                  {
+                    status: receipt.status,
+                    blockNumber: receipt.blockNumber,
+                    gasUsed: receipt.gasUsed.toString(),
+                  }
+                );
+
+                // Check if transaction succeeded
+                if (receipt.status === 'success') {
+                  console.log(
+                    `[USDC Bridge] Step ${
+                      stepIndex + 1
+                    } transaction confirmed successfully`
+                  );
+
+                  // For cross-chain bridges, we need to wait for the bridge to complete on the destination chain
+                  // This can take time, so we'll wait a bit longer
+                  console.log(
+                    `[USDC Bridge] Waiting for bridge to complete on destination chain...`
+                  );
+                  await new Promise((resolve) => setTimeout(resolve, 60000)); // Wait 60 seconds for bridge completion
+                  console.log(`[USDC Bridge] Proceeding to next step...`);
+                } else {
+                  // Transaction reverted - funds were returned
+                  const error =
+                    `Step ${
+                      stepIndex + 1
+                    } transaction reverted. The bridge transaction failed and your funds were returned (minus gas fees). This usually happens when:\n` +
+                    `1. The bridge route expired or exchange rate changed\n` +
+                    `2. Slippage tolerance was exceeded\n` +
+                    `3. Insufficient liquidity\n\n` +
+                    `Please try again with a fresh bridge route.`;
+                  console.error(`[USDC Bridge]`, error);
+                  throw new Error(error);
+                }
+              } catch (receiptError: any) {
+                console.error(
+                  `[USDC Bridge] Error waiting for Step ${
+                    stepIndex + 1
+                  } transaction:`,
+                  receiptError
+                );
+                // If we can't verify the receipt, still proceed but log a warning
+                console.warn(
+                  `[USDC Bridge] Could not verify transaction receipt, proceeding anyway...`
+                );
+                await new Promise((resolve) => setTimeout(resolve, 60000)); // Wait 60 seconds
+              }
+            }
+          } catch (stepError: any) {
+            console.error(
+              `[USDC Bridge] Step ${stepIndex + 1} execution error:`,
+              stepError
+            );
+
+            let userFriendlyError =
+              stepError?.message || `Step ${stepIndex + 1} execution failed`;
+
+            // Check for specific error types
+            const errorMessage = stepError?.message || '';
+            const errorDetails = stepError?.details || '';
+            const errorString = `${errorMessage} ${errorDetails}`.toLowerCase();
+
+            if (
+              errorString.includes('return amount') ||
+              errorString.includes('not enough') ||
+              errorString.includes('52657475726e') || // "Return" in hex
+              errorString.includes('slippage') ||
+              errorString.includes('expired') ||
+              errorString.includes('route')
+            ) {
+              const currentSlippage =
+                Number(process.env.REACT_APP_LIFI_SLIPPAGE || '0.005') * 100;
+              userFriendlyError =
+                `Bridge route may have expired or exchange rate changed.\n` +
+                `The expected return amount is no longer sufficient.\n\n` +
+                `Current slippage tolerance: ${currentSlippage}%\n` +
+                `Possible solutions:\n` +
+                `1. Try again to get a fresh bridge route with updated rates\n` +
+                `2. Increase slippage tolerance by setting REACT_APP_LIFI_SLIPPAGE to a higher value (e.g., 0.05 for 5%)\n` +
+                `3. Execute the transaction immediately after getting the route to minimize delay`;
+            } else if (
+              errorString.includes('allowance') ||
+              errorString.includes('transfer_from_failed') ||
+              errorString.includes('transfer from failed')
+            ) {
+              userFriendlyError =
+                `Token approval issue. The contract needs approval to spend your tokens.\n` +
+                `An approval transaction was attempted but may have failed.\n` +
+                `Please try again or manually approve the contract.`;
+            } else if (
+              errorString.includes('balance') ||
+              errorString.includes('insufficient')
+            ) {
+              userFriendlyError = `Insufficient balance. Please ensure you have enough tokens and ETH for gas.`;
+            }
+
+            console.error(
+              `[USDC Bridge] Step ${stepIndex + 1} error details:`,
+              {
+                message: stepError?.message,
+                details: stepError?.details,
+                cause: stepError?.cause,
+                code: stepError?.code,
+              }
+            );
+
+            setUsdcBridgeError(userFriendlyError);
+            setUsdcBridgeLoading(false);
+            return;
+          }
+        }
+
+        // All steps completed successfully
+        console.log('[USDC Bridge] All steps executed successfully');
+        setUsdcBridgeLoading(false);
+        return;
+      }
+
+      // Legacy code path for flat transactions array (if steps are not available)
+      const sourceChainTransactions = backendResponse.transactions.filter(
+        (t: any) => !t.chainId || t.chainId === baseChainId
+      );
+
+      if (sourceChainTransactions.length === 0) {
+        throw new Error(
+          'No transactions found for the source chain. Please ensure you are on Base network.'
+        );
+      }
+
+      console.log(
+        `[USDC Bridge] Executing ${sourceChainTransactions.length} transaction(s) on source chain (Base)...`
+      );
+
+      // Check if approval is needed
+      const hasApprovalTx = sourceChainTransactions.some(
+        (t: any) =>
+          t.data?.startsWith('0x095ea7b3') || // approve() selector
+          t.data?.startsWith('0x7af4e1e9') // permit() selector
+      );
+
+      console.log(
+        '[USDC Bridge] Has approval transaction in batch:',
+        hasApprovalTx
+      );
+
+      // Use Privy's getClientForChain to get a Base chain client
+      // This is the recommended way to switch chains for smart wallets
+      // See: https://docs.privy.io/wallets/using-wallets/evm-smart-wallets/usage#switch-chains
+      console.log(
+        '[USDC Bridge] Getting Base chain client using getClientForChain...'
+      );
+      let baseChainClient;
+      try {
+        baseChainClient = await getClientForChain({ id: baseChainId });
+        console.log('[USDC Bridge] Base chain client obtained successfully');
+      } catch (clientError: any) {
+        const error = `Failed to get Base chain client: ${
+          clientError?.message || 'Unknown error'
+        }`;
+        console.error('[USDC Bridge Error]', error, clientError);
+        setUsdcBridgeError(error);
+        setUsdcBridgeLoading(false);
+        return;
+      }
+
+      if (!baseChainClient) {
+        const error = 'Failed to get Base chain client';
+        console.error('[USDC Bridge Error]', error);
+        setUsdcBridgeError(error);
+        setUsdcBridgeLoading(false);
+        return;
+      }
+
+      // Check ETH balance on Base (needed for gas + transaction value)
+      try {
+        const baseChain = defineChain({
+          id: baseChainId,
+          name: 'Base',
+          network: 'base',
+          nativeCurrency: {
+            decimals: 18,
+            name: 'Ethereum',
+            symbol: 'ETH',
+          },
+          rpcUrls: {
+            default: {
+              http: [
+                'https://base-mainnet.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8',
+              ],
+            },
+            public: {
+              http: [
+                'https://base-mainnet.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8',
+              ],
+            },
+          },
+          blockExplorers: {
+            default: {
+              name: 'BaseScan',
+              url: 'https://basescan.org',
+            },
+          },
+        });
+
+        const basePublicClient = createPublicClient({
+          chain: baseChain,
+          transport: http(),
+        });
+
+        const ethBalance = await basePublicClient.getBalance({
+          address: smartWallet.address as `0x${string}`,
+        });
+
+        console.log('[USDC Bridge] ETH balance on Base:', {
+          raw: ethBalance.toString(),
+          formatted: formatUnits(ethBalance, 18),
+        });
+
+        // Calculate total ETH value needed from transactions
+        const totalValueNeeded = sourceChainTransactions.reduce(
+          (sum: bigint, t: any) => {
+            if (
+              t.value &&
+              typeof t.value === 'string' &&
+              t.value.startsWith('0x')
+            ) {
+              const hexValue = t.value.toLowerCase();
+              if (hexValue !== '0x0' && hexValue !== '0x') {
+                return sum + BigInt(hexValue);
+              }
+            }
+            return sum;
+          },
+          BigInt(0)
+        );
+
+        console.log('[USDC Bridge] Total ETH value needed from transactions:', {
+          raw: totalValueNeeded.toString(),
+          formatted: formatUnits(totalValueNeeded, 18),
+        });
+
+        if (ethBalance < totalValueNeeded) {
+          const error = `Insufficient ETH balance on Base. Required: ${formatUnits(
+            totalValueNeeded,
+            18
+          )} ETH, Available: ${formatUnits(
+            ethBalance,
+            18
+          )} ETH. Please add ETH to your wallet.`;
+          console.error('[USDC Bridge Error]', error);
+          setUsdcBridgeError(error);
+          setUsdcBridgeLoading(false);
+          return;
+        }
+      } catch (balanceError: any) {
+        console.warn(
+          '[USDC Bridge] Failed to check ETH balance:',
+          balanceError
+        );
+        // Continue anyway - the transaction will fail with a clear error if balance is insufficient
+      }
+
+      // Check allowance using Base chain and add approval if needed
+      if (!hasApprovalTx) {
+        console.log(
+          '[USDC Bridge] No approval transaction found, checking allowance on Base chain...'
+        );
+        try {
+          // Find the bridge contract address (the transaction that's not an approval)
+          const bridgeTx =
+            sourceChainTransactions.find(
+              (t: any) =>
+                !t.data?.startsWith('0x095ea7b3') &&
+                !t.data?.startsWith('0x7af4e1e9')
+            ) || sourceChainTransactions[sourceChainTransactions.length - 1];
+
+          const bridgeContract = bridgeTx.to as `0x${string}`;
+          console.log('[USDC Bridge] Bridge contract address:', bridgeContract);
+          console.log(
+            '[USDC Bridge] Smart wallet address:',
+            smartWallet.address
+          );
+          console.log('[USDC Bridge] USDC token address:', usdcBaseToken);
+          console.log(
+            '[USDC Bridge] Required amount:',
+            inputAmountWei.toString()
+          );
+
+          // Create a Base chain public client to check allowance
+          const baseChain = defineChain({
+            id: baseChainId,
+            name: 'Base',
+            network: 'base',
+            nativeCurrency: {
+              decimals: 18,
+              name: 'Ethereum',
+              symbol: 'ETH',
+            },
+            rpcUrls: {
+              default: {
+                http: [
+                  'https://base-mainnet.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8',
+                ],
+              },
+              public: {
+                http: [
+                  'https://base-mainnet.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8',
+                ],
+              },
+            },
+            blockExplorers: {
+              default: {
+                name: 'BaseScan',
+                url: 'https://basescan.org',
+              },
+            },
+          });
+
+          const basePublicClient = createPublicClient({
+            chain: baseChain,
+            transport: http(),
+          });
+
+          const currentAllowance = await basePublicClient.readContract({
+            address: usdcBaseToken as `0x${string}`,
+            abi: [
+              {
+                name: 'allowance',
+                type: 'function',
+                stateMutability: 'view',
+                inputs: [
+                  { name: 'owner', type: 'address' },
+                  { name: 'spender', type: 'address' },
+                ],
+                outputs: [{ name: '', type: 'uint256' }],
+              },
+            ],
+            functionName: 'allowance',
+            args: [smartWallet.address as `0x${string}`, bridgeContract],
+          });
+
+          const requiredAmount = inputAmountWei;
+          const allowance = currentAllowance || BigInt(0);
+
+          console.log('[USDC Bridge] Current allowance:', allowance.toString());
+          console.log(
+            '[USDC Bridge] Required amount:',
+            requiredAmount.toString()
+          );
+          console.log(
+            '[USDC Bridge] Allowance formatted:',
+            formatUnits(allowance, usdcBaseDecimals || 6)
+          );
+          console.log(
+            '[USDC Bridge] Required formatted:',
+            formatUnits(requiredAmount, usdcBaseDecimals || 6)
+          );
+
+          if (allowance < requiredAmount) {
+            console.log(
+              '[USDC Bridge] Insufficient allowance, adding approval transaction...'
+            );
+            const approvalData = encodeFunctionData({
+              abi: [
+                {
+                  name: 'approve',
+                  type: 'function',
+                  stateMutability: 'nonpayable',
+                  inputs: [
+                    { name: 'spender', type: 'address' },
+                    { name: 'amount', type: 'uint256' },
+                  ],
+                  outputs: [{ name: '', type: 'bool' }],
+                },
+              ],
+              functionName: 'approve',
+              args: [bridgeContract, maxUint256],
+            });
+
+            sourceChainTransactions.unshift({
+              to: usdcBaseToken,
+              data: approvalData,
+              value: '0x0', // No ETH value for ERC20 approval
+              chainId: baseChainId,
+            });
+            console.log('[USDC Bridge] Approval transaction details:', {
+              to: usdcBaseToken,
+              data: approvalData.substring(0, 74), // First 4 bytes (selector) + address
+              spender: bridgeContract,
+              amount: maxUint256.toString(),
+            });
+            console.log('[USDC Bridge] Approval transaction added to batch');
+            console.log(
+              '[USDC Bridge] Updated transaction count:',
+              sourceChainTransactions.length
+            );
+          } else {
+            console.log(
+              '[USDC Bridge] Sufficient allowance, no approval needed'
+            );
+          }
+        } catch (error: any) {
+          console.error('[USDC Bridge] Failed to check allowance:', error);
+          console.warn(
+            '[USDC Bridge] Proceeding without allowance check - transaction may fail if approval is needed'
+          );
+          // Continue - the transaction will fail with a clear error if approval is needed
+        }
+      } else {
+        console.log(
+          '[USDC Bridge] Approval transaction already in batch, skipping allowance check'
+        );
+      }
+
+      // Prepare batch transaction calls for Base chain
+      console.log('[USDC Bridge] Preparing batch transaction calls...');
+      console.log(
+        '[USDC Bridge] Source transactions count:',
+        sourceChainTransactions.length
+      );
+
+      // Log all source transactions first
+      sourceChainTransactions.forEach((t: any, index: number) => {
+        console.log(`[USDC Bridge] Source transaction ${index + 1}:`, {
+          to: t.to,
+          value: t.value,
+          valueType: typeof t.value,
+          chainId: t.chainId,
+          dataLength: t.data?.length || 0,
+          dataPrefix: t.data?.substring(0, 10),
+        });
+      });
+
+      const calls = sourceChainTransactions.map((t: any, index: number) => {
+        let valueBigInt: bigint = BigInt(0);
+
+        // Handle value conversion - the API returns hex strings like "0x6bd2774c220"
+        if (t.value) {
+          if (typeof t.value === 'string') {
+            if (t.value.startsWith('0x')) {
+              // Hex string value (e.g., "0x6bd2774c220" or "0x0")
+              const hexValue = t.value.toLowerCase();
+              if (hexValue !== '0x0' && hexValue !== '0x') {
+                valueBigInt = BigInt(hexValue);
+              }
+            } else {
+              // Decimal string value - convert to wei (assuming ETH, 18 decimals)
+              const numValue = parseFloat(t.value);
+              if (!isNaN(numValue) && numValue > 0) {
+                valueBigInt = BigInt(Math.floor(numValue * 1e18));
+              }
+            }
+          } else if (
+            typeof t.value === 'number' ||
+            typeof t.value === 'bigint'
+          ) {
+            valueBigInt = BigInt(t.value);
+          }
+        }
+
+        const callData = (t.data || '0x') as `0x${string}`;
+        const callTo = t.to as `0x${string}`;
+
+        // Log each transaction for debugging
+        console.log(
+          `[USDC Bridge] Prepared call ${index + 1}/${
+            sourceChainTransactions.length
+          }:`,
+          {
+            to: callTo,
+            value: valueBigInt.toString(),
+            valueHex: `0x${valueBigInt.toString(16)}`,
+            valueETH: formatUnits(valueBigInt, 18),
+            dataLength: callData.length,
+            dataPrefix: callData.substring(0, 10), // First 4 bytes (function selector)
+            isApproval: callData.startsWith('0x095ea7b3'),
+          }
+        );
+
+        return {
+          to: callTo,
+          data: callData,
+          value: valueBigInt,
+        };
+      });
+
+      console.log('[USDC Bridge] Prepared calls:', calls.length);
+      console.log(
+        '[USDC Bridge] Calls summary:',
+        calls.map((c: any, i: number) => ({
+          index: i,
+          to: c.to,
+          value: c.value.toString(),
+          hasData: c.data && c.data !== '0x',
+        }))
+      );
+
+      // Execute transactions via Privy smart wallet on Base chain
+      console.log(
+        '[USDC Bridge] Executing batch transactions on Base chain...'
+      );
+      let txHash: string;
+      try {
+        console.log(
+          '[USDC Bridge] Sending transaction with calls:',
+          JSON.stringify(calls, (key, value) =>
+            typeof value === 'bigint' ? value.toString() : value
+          )
+        );
+
+        txHash = await baseChainClient.sendTransaction(
+          { calls },
+          {
+            uiOptions: {
+              showWalletUIs: false,
+            },
+          }
+        );
+        console.log('[USDC Bridge] Bridge transaction submitted:', txHash);
+        setUsdcBridgeTxHash(txHash);
+        setUsdcBridgeTxChainId(baseChainId); // Store Base chainId since transaction was executed on Base
+
+        // Refresh balances after a delay
+        setTimeout(() => {
+          refetchUsdcBaseBalance();
+          refetchSmartWalletERC20();
+        }, 3000);
+      } catch (txError: any) {
+        console.error('[USDC Bridge] Bridge transaction error:', txError);
+        console.error('[USDC Bridge] Error details:', {
+          message: txError?.message,
+          code: txError?.code,
+          name: txError?.name,
+          cause: txError?.cause,
+          stack: txError?.stack,
+        });
+
+        let userFriendlyError = txError?.message || 'Bridge transaction failed';
+
+        // Check for specific error types
+        if (
+          userFriendlyError.includes('0x7939f424') ||
+          userFriendlyError.includes('7939f424') ||
+          userFriendlyError.includes('allowance') ||
+          userFriendlyError.includes('exceeds allowance')
+        ) {
+          userFriendlyError =
+            'Bridge transaction failed due to insufficient token approval.\n' +
+            'The bridge contract needs approval to spend your USDC. ' +
+            'An approval transaction was attempted but may have failed. ' +
+            'Please try again or manually approve the bridge contract.';
+        } else if (
+          userFriendlyError.includes('reverted') ||
+          userFriendlyError.includes('simulation') ||
+          userFriendlyError.includes('UserOperation reverted')
+        ) {
+          userFriendlyError =
+            'Bridge transaction failed during simulation. This could be due to:\n' +
+            '1. Insufficient balance or allowance\n' +
+            '2. Invalid transaction parameters\n' +
+            '3. Bridge route expired or invalid\n' +
+            '4. Network congestion\n\n' +
+            'Please check the console logs for more details and try again.';
+        }
+
+        setUsdcBridgeError(userFriendlyError);
+        setUsdcBridgeLoading(false);
+        return;
+      }
+
+      console.log('[USDC Bridge] Bridge initiated successfully:', txHash);
+      if (backendResponse.estimatedTime) {
+        console.log(
+          `[USDC Bridge] Estimated bridge time: ${Math.round(
+            backendResponse.estimatedTime
+          )} seconds`
+        );
+      }
+    } catch (e: any) {
+      const errorMessage = e?.message || 'USDC Bridge failed';
+      console.error('[USDC Bridge] Error:', e);
+      setUsdcBridgeError(errorMessage);
+    } finally {
+      setUsdcBridgeLoading(false);
+    }
+  }, [
+    chainId,
+    baseChainId,
+    hyperevmChainId,
+    wallets,
+    switchChain,
+    smartWallet?.address,
+    usdcBaseToken,
+    usdcHyperevmToken,
+    usdcBaseBalance,
+    usdcBaseDecimals,
+    usdcBridgeAmount,
+    sendBatchTransactions,
+    refetchUsdcBaseBalance,
+    refetchSmartWalletERC20,
+    publicClient,
+    chainIdRef,
+  ]);
+
   // Function to reset token allowances (for testing)
   const resetAllowances = useCallback(async () => {
     console.log('[Reset Allowances] Starting allowance reset...');
@@ -1066,47 +2641,6 @@ export function Dashboard() {
         }
       } catch (addError) {
         console.error('Failed to add Gnosis network:', addError);
-      }
-    } finally {
-      setIsSwitchingNetwork(false);
-    }
-  }, [switchChain, connector]);
-
-  const switchToHyperEVM = useCallback(async () => {
-    setIsSwitchingNetwork(true);
-    try {
-      // First try to switch to HyperEVM mainnet
-      await switchChain({ chainId: 999 }); // HyperEVM mainnet
-    } catch (error) {
-      console.error('Failed to switch to HyperEVM:', error);
-
-      // If switching fails, try to add the network first
-      try {
-        if (connector && 'addChain' in connector) {
-          await (connector as any).addChain({
-            chainId: 999,
-            name: 'HyperEVM Mainnet',
-            nativeCurrency: {
-              name: 'Ethereum',
-              symbol: 'ETH',
-              decimals: 18,
-            },
-            rpcUrls: {
-              default: { http: ['http://52.220.52.92:9090'] },
-            },
-            blockExplorers: {
-              default: {
-                name: 'HyperEVM Explorer',
-                url: 'https://explorer.hyperevm.com',
-              },
-            },
-          });
-
-          // Then try to switch again
-          await switchChain({ chainId: 999 });
-        }
-      } catch (addError) {
-        console.error('Failed to add HyperEVM network:', addError);
       }
     } finally {
       setIsSwitchingNetwork(false);
@@ -1879,6 +3413,246 @@ export function Dashboard() {
         </div>
       </div>
 
+      {/* Bridge: USDC (Base) → USDC (HyperEVM) */}
+      <div className="info-card">
+        <h2>Bridge USDC (Base) → USDC (HyperEVM)</h2>
+        {(!usdcBaseToken ||
+          usdcBaseToken === '0x0000000000000000000000000000000000000000' ||
+          !usdcHyperevmToken ||
+          usdcHyperevmToken ===
+            '0x0000000000000000000000000000000000000000') && (
+          <div
+            style={{
+              marginBottom: '16px',
+              padding: '12px',
+              backgroundColor: '#fff3cd',
+              borderRadius: '4px',
+              border: '1px solid #ffc107',
+              color: '#856404',
+            }}
+          >
+            <strong>Configuration Required:</strong>
+            <br />
+            Please set USDC token addresses in your .env file:
+            <br />• REACT_APP_USDC_BASE_TOKEN_ADDRESS (currently:{' '}
+            {usdcBaseToken || 'NOT SET'} - defaults to Base mainnet USDC)
+            <br />• REACT_APP_USDC_HYPEREVM_TOKEN_ADDRESS (currently:{' '}
+            {usdcHyperevmToken || 'NOT SET'})
+          </div>
+        )}
+        <div className="smart-wallet-balance">
+          <div className="balance-item">
+            <span className="label">USDC Balance (Base):</span>
+            <span className="value">
+              {chainId === baseChainId && isUsdcBaseBalanceLoading
+                ? 'Loading...'
+                : usdcBaseBalance !== undefined
+                ? `${formatUnits(usdcBaseBalance, usdcBaseDecimals || 6)} USDC`
+                : chainId === baseChainId
+                ? '0 USDC'
+                : 'Switch to Base to view'}
+            </span>
+          </div>
+          <div className="balance-item" style={{ marginTop: '8px' }}>
+            <span className="label">USDC Balance (HyperEVM):</span>
+            <span className="value">
+              {chainId === hyperevmChainId && isUsdcHyperevmBalanceLoading
+                ? 'Loading...'
+                : usdcHyperevmBalance !== undefined
+                ? `${formatUnits(
+                    usdcHyperevmBalance,
+                    usdcHyperevmDecimals || 6
+                  )} USDC`
+                : chainId === hyperevmChainId
+                ? '0 USDC'
+                : 'Switch to HyperEVM to view'}
+            </span>
+          </div>
+        </div>
+        <div style={{ marginBottom: '16px' }}>
+          <label
+            htmlFor="usdc-bridge-amount"
+            style={{
+              display: 'block',
+              marginBottom: '8px',
+              fontWeight: 'bold',
+            }}
+          >
+            Bridge Amount (USDC):
+          </label>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <input
+              id="usdc-bridge-amount"
+              type="number"
+              step="0.000001"
+              min="0"
+              max={
+                usdcBaseBalance
+                  ? formatUnits(usdcBaseBalance, usdcBaseDecimals || 6)
+                  : undefined
+              }
+              placeholder="0.0"
+              value={usdcBridgeAmount}
+              onChange={(e) => {
+                const value = e.target.value;
+                if (value === '' || /^\d*\.?\d*$/.test(value)) {
+                  setUsdcBridgeAmount(value);
+                  setUsdcBridgeError(null);
+                }
+              }}
+              disabled={usdcBridgeLoading || isSwitchingNetwork}
+              style={{
+                flex: 1,
+                padding: '10px',
+                fontSize: '16px',
+                border: '1px solid #ddd',
+                borderRadius: '4px',
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => {
+                if (usdcBaseBalance) {
+                  setUsdcBridgeAmount(
+                    formatUnits(usdcBaseBalance, usdcBaseDecimals || 6)
+                  );
+                }
+              }}
+              disabled={usdcBridgeLoading || isSwitchingNetwork}
+              style={{
+                padding: '10px 16px',
+                fontSize: '14px',
+                backgroundColor: '#f0f0f0',
+                border: '1px solid #ddd',
+                borderRadius: '4px',
+                cursor: 'pointer',
+              }}
+            >
+              Max
+            </button>
+          </div>
+          {usdcBaseBalance && (
+            <div style={{ fontSize: '12px', color: '#666', marginTop: '4px' }}>
+              Available: {formatUnits(usdcBaseBalance, usdcBaseDecimals || 6)}{' '}
+              USDC
+            </div>
+          )}
+          <div
+            style={{
+              fontSize: '12px',
+              color: '#666',
+              marginTop: '8px',
+              padding: '8px',
+              backgroundColor: '#e7f3ff',
+              borderRadius: '4px',
+            }}
+          >
+            <strong>Bridge Info:</strong> This will bridge USDC from Base to
+            USDC on HyperEVM. The bridge may take a few minutes to complete.
+            You'll receive USDC on HyperEVM after the bridge completes.
+          </div>
+        </div>
+
+        <div className="actions-row">
+          <button
+            className="action-button"
+            disabled={
+              usdcBridgeLoading ||
+              isSwitchingNetwork ||
+              !usdcBaseToken ||
+              !usdcHyperevmToken ||
+              !usdcBridgeAmount ||
+              parseFloat(usdcBridgeAmount) <= 0 ||
+              (chainId === baseChainId &&
+                (!usdcBaseBalance || usdcBaseBalance === BigInt(0)))
+            }
+            onClick={executeUsdcBridge}
+          >
+            {usdcBridgeLoading
+              ? 'Bridging...'
+              : isSwitchingNetwork
+              ? 'Switching Network...'
+              : chainId !== baseChainId
+              ? 'Switch to Base & Bridge'
+              : 'Bridge USDC (Base) → USDC (HyperEVM)'}
+          </button>
+        </div>
+        {chainId !== baseChainId && !isSwitchingNetwork && (
+          <div
+            style={{
+              marginTop: '12px',
+              padding: '12px',
+              backgroundColor: '#e7f3ff',
+              borderRadius: '4px',
+              border: '1px solid #b3d9ff',
+              color: '#004085',
+            }}
+          >
+            <strong>Info:</strong> Click the bridge button to automatically
+            switch to Base network (Chain ID: {baseChainId}) and bridge your
+            USDC.
+          </div>
+        )}
+        {usdcBridgeError && (
+          <div
+            className="error-text"
+            style={{
+              marginTop: '12px',
+              color: '#dc3545',
+              padding: '12px',
+              backgroundColor: '#f8d7da',
+              borderRadius: '4px',
+              border: '1px solid #f5c6cb',
+            }}
+          >
+            <strong>Error:</strong> {usdcBridgeError}
+          </div>
+        )}
+        {usdcBridgeTxHash && (
+          <div className="tx-hash" style={{ marginTop: '12px' }}>
+            <span className="label">Bridge Tx:</span>
+            <span className="value">{usdcBridgeTxHash}</span>
+            {usdcBridgeTxChainId === baseChainId ? (
+              <a
+                href={`https://basescan.org/tx/${usdcBridgeTxHash}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ marginLeft: '8px' }}
+              >
+                View on BaseScan ↗
+              </a>
+            ) : (
+              <>
+                <a
+                  href={`https://explorer.hyperevm.com/tx/${usdcBridgeTxHash}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ marginLeft: '8px' }}
+                >
+                  View on HyperEVM Explorer ↗
+                </a>
+                <div
+                  style={{
+                    marginTop: '8px',
+                    padding: '8px',
+                    backgroundColor: '#fff3cd',
+                    borderRadius: '4px',
+                    border: '1px solid #ffc107',
+                    color: '#856404',
+                    fontSize: '12px',
+                  }}
+                >
+                  ⚠️ Transaction executed on HyperEVM (Chain ID:{' '}
+                  {usdcBridgeTxChainId}) instead of Base (Chain ID:{' '}
+                  {baseChainId}). The network switch may not have completed in
+                  time.
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
       <div className="dashboard-content">
         {/* User Info */}
         <div className="info-card">
@@ -2040,6 +3814,14 @@ export function Dashboard() {
                     title="Transfer ERC20 tokens"
                   >
                     Transfer ERC20
+                  </button>
+                  <button
+                    className="action-button"
+                    onClick={() => setShowUsdcBridgeModal(true)}
+                    title="Bridge USDC from Base to HyperEVM"
+                    style={{ marginLeft: '8px' }}
+                  >
+                    Bridge USDC
                   </button>
                 </div>
               </div>
@@ -2217,6 +3999,340 @@ export function Dashboard() {
           </div>
         </div>
       )}
+
+      {/* USDC Bridge Modal */}
+      {showUsdcBridgeModal && (
+        <div className="modal-overlay">
+          <div className="modal">
+            <div className="modal-header">
+              <h2>Bridge USDC: Base → HyperEVM</h2>
+              <button
+                className="close-button"
+                onClick={() => setShowUsdcBridgeModal(false)}
+              >
+                ×
+              </button>
+            </div>
+            <div className="modal-content">
+              {(!usdcBaseToken ||
+                usdcBaseToken ===
+                  '0x0000000000000000000000000000000000000000' ||
+                !usdcHyperevmToken ||
+                usdcHyperevmToken ===
+                  '0x0000000000000000000000000000000000000000') && (
+                <div
+                  style={{
+                    marginBottom: '16px',
+                    padding: '12px',
+                    backgroundColor: '#fff3cd',
+                    borderRadius: '4px',
+                    border: '1px solid #ffc107',
+                    color: '#856404',
+                  }}
+                >
+                  <strong>Configuration Required:</strong>
+                  <br />
+                  Please set USDC token addresses in your .env file:
+                  <br />• REACT_APP_USDC_BASE_TOKEN_ADDRESS (currently:{' '}
+                  {usdcBaseToken || 'NOT SET'} - defaults to Base mainnet USDC)
+                  <br />• REACT_APP_USDC_HYPEREVM_TOKEN_ADDRESS (currently:{' '}
+                  {usdcHyperevmToken || 'NOT SET'})
+                </div>
+              )}
+
+              <div className="smart-wallet-info-small">
+                <h4>Smart Wallet Info</h4>
+                <p>
+                  <strong>Smart Wallet Address:</strong>{' '}
+                  {formatAddress(smartWallet?.address || '')}
+                </p>
+                <div style={{ marginTop: '12px' }}>
+                  <h5 style={{ marginBottom: '8px' }}>USDC Balances:</h5>
+                  <p>
+                    <strong>USDC Balance (Base):</strong>{' '}
+                    {chainId === baseChainId && isUsdcBaseBalanceLoading
+                      ? 'Loading...'
+                      : usdcBaseBalance !== undefined
+                      ? `${formatUnits(
+                          usdcBaseBalance,
+                          usdcBaseDecimals || 6
+                        )} USDC`
+                      : chainId === baseChainId
+                      ? '0 USDC'
+                      : 'Switch to Base to view'}
+                  </p>
+                  <p>
+                    <strong>USDC Balance (HyperEVM):</strong>{' '}
+                    {chainId === hyperevmChainId && isUsdcHyperevmBalanceLoading
+                      ? 'Loading...'
+                      : usdcHyperevmBalance !== undefined
+                      ? `${formatUnits(
+                          usdcHyperevmBalance,
+                          usdcHyperevmDecimals || 6
+                        )} USDC`
+                      : chainId === hyperevmChainId
+                      ? '0 USDC'
+                      : 'Switch to HyperEVM to view'}
+                  </p>
+                </div>
+              </div>
+
+              {chainId !== baseChainId && (
+                <div
+                  style={{
+                    marginBottom: '16px',
+                    padding: '12px',
+                    backgroundColor: '#fff3cd',
+                    borderRadius: '4px',
+                    border: '1px solid #ffc107',
+                    color: '#856404',
+                  }}
+                >
+                  <strong>Warning:</strong> Please switch to Base network (Chain
+                  ID: {baseChainId}) to bridge USDC tokens.
+                </div>
+              )}
+
+              <div className="input-group">
+                <label htmlFor="usdc-bridge-amount">Bridge Amount (USDC)</label>
+                <div
+                  style={{ display: 'flex', gap: '8px', alignItems: 'center' }}
+                >
+                  <input
+                    id="usdc-bridge-amount"
+                    type="number"
+                    step="0.000001"
+                    min="0"
+                    max={
+                      usdcBaseBalance && chainId === baseChainId
+                        ? formatUnits(usdcBaseBalance, usdcBaseDecimals || 6)
+                        : undefined
+                    }
+                    placeholder="0.0"
+                    value={usdcBridgeAmount}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      if (value === '' || /^\d*\.?\d*$/.test(value)) {
+                        setUsdcBridgeAmount(value);
+                        setUsdcBridgeError(null);
+                      }
+                    }}
+                    disabled={
+                      usdcBridgeLoading ||
+                      !usdcBaseBalance ||
+                      usdcBaseBalance === BigInt(0) ||
+                      chainId !== baseChainId
+                    }
+                    className="modal-input"
+                    style={{ flex: 1 }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (usdcBaseBalance && chainId === baseChainId) {
+                        setUsdcBridgeAmount(
+                          formatUnits(usdcBaseBalance, usdcBaseDecimals || 6)
+                        );
+                      }
+                    }}
+                    disabled={
+                      usdcBridgeLoading ||
+                      !usdcBaseBalance ||
+                      usdcBaseBalance === BigInt(0) ||
+                      chainId !== baseChainId
+                    }
+                    style={{
+                      padding: '10px 16px',
+                      fontSize: '14px',
+                      backgroundColor: '#f0f0f0',
+                      border: '1px solid #ddd',
+                      borderRadius: '4px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Max
+                  </button>
+                </div>
+                {usdcBaseBalance && chainId === baseChainId && (
+                  <div
+                    style={{
+                      fontSize: '12px',
+                      color: '#666',
+                      marginTop: '4px',
+                    }}
+                  >
+                    Available:{' '}
+                    {formatUnits(usdcBaseBalance, usdcBaseDecimals || 6)} USDC
+                  </div>
+                )}
+              </div>
+
+              <div
+                style={{
+                  fontSize: '12px',
+                  color: '#666',
+                  marginTop: '8px',
+                  padding: '8px',
+                  backgroundColor: '#e7f3ff',
+                  borderRadius: '4px',
+                }}
+              >
+                <strong>Bridge Info:</strong> This will bridge USDC from Base to
+                HyperEVM. The bridge may take a few minutes to complete. You'll
+                receive USDC on HyperEVM after the bridge completes.
+              </div>
+
+              {usdcBridgeError && (
+                <div
+                  className="error-text"
+                  style={{
+                    marginTop: '12px',
+                    color: '#dc3545',
+                    padding: '12px',
+                    backgroundColor: '#f8d7da',
+                    borderRadius: '4px',
+                    border: '1px solid #f5c6cb',
+                    whiteSpace: 'pre-line',
+                  }}
+                >
+                  <strong>Error:</strong> {usdcBridgeError}
+                </div>
+              )}
+
+              {usdcBridgeTxHash && (
+                <div className="tx-hash" style={{ marginTop: '12px' }}>
+                  <span className="label">Bridge Tx:</span>
+                  <span className="value">{usdcBridgeTxHash}</span>
+                  {usdcBridgeTxChainId === baseChainId ? (
+                    <a
+                      href={`https://basescan.org/tx/${usdcBridgeTxHash}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ marginLeft: '8px' }}
+                    >
+                      View on BaseScan ↗
+                    </a>
+                  ) : (
+                    <>
+                      <a
+                        href={`https://explorer.hyperevm.com/tx/${usdcBridgeTxHash}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ marginLeft: '8px' }}
+                      >
+                        View on HyperEVM Explorer ↗
+                      </a>
+                      <div
+                        style={{
+                          marginTop: '8px',
+                          padding: '8px',
+                          backgroundColor: '#fff3cd',
+                          borderRadius: '4px',
+                          border: '1px solid #ffc107',
+                          color: '#856404',
+                          fontSize: '12px',
+                        }}
+                      >
+                        ⚠️ Transaction executed on HyperEVM (Chain ID:{' '}
+                        {usdcBridgeTxChainId}) instead of Base (Chain ID:{' '}
+                        {baseChainId}). The network switch may not have
+                        completed in time.
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
+              <div className="modal-actions">
+                <button
+                  className="cancel-button"
+                  onClick={() => {
+                    setShowUsdcBridgeModal(false);
+                    setUsdcBridgeError(null);
+                    setUsdcBridgeAmount('');
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="send-button"
+                  disabled={
+                    usdcBridgeLoading ||
+                    !usdcBaseBalance ||
+                    usdcBaseBalance === BigInt(0) ||
+                    !usdcBaseToken ||
+                    !usdcHyperevmToken ||
+                    !usdcBridgeAmount ||
+                    parseFloat(usdcBridgeAmount) <= 0 ||
+                    chainId !== baseChainId
+                  }
+                  onClick={executeUsdcBridge}
+                >
+                  {usdcBridgeLoading ? 'Bridging...' : 'Bridge USDC → HyperEVM'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// BridgeComponent using Privy's wallet.switchChain() method
+// This component demonstrates chain switching before bridge transaction
+export default function BridgeComponent() {
+  const { wallets } = useWallets();
+
+  // Get the currently connected wallet (embedded or external)
+  const wallet = wallets[0];
+
+  // Chain IDs
+  const baseChainId = 8453; // Base mainnet
+  const hyperEVMChainId = 999; // HyperEVM mainnet
+
+  const handleBridge = async () => {
+    if (!wallet) {
+      console.error('[Bridge] No wallet connected');
+      return;
+    }
+
+    try {
+      // --- STEP 1: Switch to Base ---
+      // If the wallet is embedded, this happens silently.
+      // If external (MetaMask), it prompts the user.
+      console.log('[Bridge] Switching to Base network...');
+      await wallet.switchChain(baseChainId);
+      console.log('[Bridge] Switched to Base');
+
+      // Wait a bit for the chain switch to complete
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+
+      // --- STEP 2: Execute Bridge Transaction ---
+      // This is where you call your bridge contract or send USDC
+      // Example: await sendTransaction({ ... })
+      console.log('[Bridge] Bridging USDC from Base to HyperEVM...');
+
+      // Note: In a real implementation, you would call your bridge transaction here
+      // This could be the executeUsdcBridge function or a similar bridge transaction handler
+      // For now, this is a placeholder that demonstrates the chain switching flow
+
+      // --- STEP 3: Switch back to HyperEVM ---
+      // Once the transaction is submitted/confirmed
+      console.log('[Bridge] Switching back to HyperEVM...');
+      await wallet.switchChain(hyperEVMChainId);
+      console.log('[Bridge] Switched back to HyperEVM');
+    } catch (error) {
+      console.error('[Bridge] Failed to switch network or bridge:', error);
+      throw error;
+    }
+  };
+
+  return (
+    <div>
+      <button onClick={handleBridge} disabled={!wallet}>
+        Bridge USDC (Base → HyperEVM)
+      </button>
     </div>
   );
 }

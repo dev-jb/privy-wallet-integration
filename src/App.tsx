@@ -116,6 +116,32 @@ const baseSepolia = defineChain({
   testnet: true,
 });
 
+const baseMainnet = defineChain({
+  id: 8453,
+  name: 'Base',
+  network: 'base',
+  nativeCurrency: {
+    decimals: 18,
+    name: 'Ethereum',
+    symbol: 'ETH',
+  },
+  rpcUrls: {
+    default: {
+      http: ['https://base-mainnet.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8'],
+    },
+    public: {
+      http: ['https://base-mainnet.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8'],
+    },
+  },
+  blockExplorers: {
+    default: {
+      name: 'BaseScan',
+      url: 'https://basescan.org',
+    },
+  },
+  testnet: false,
+});
+
 const hyperevmMainnet = defineChain({
   id: 999,
   name: 'HyperEVM Mainnet',
@@ -127,10 +153,10 @@ const hyperevmMainnet = defineChain({
   },
   rpcUrls: {
     default: {
-      http: ['http://52.220.52.92:9090'],
+      http: ['https://rpc.hyperliquid.xyz/evm'],
     },
     public: {
-      http: ['http://52.220.52.92:9090'],
+      http: ['https://rpc.hyperliquid.xyz/evm'],
     },
   },
   blockExplorers: {
@@ -173,6 +199,7 @@ const config = createConfig({
     hyperevmMainnet,
     sepoliaTestnet,
     baseSepolia,
+    baseMainnet,
     gnosisTestnet,
     gnosisMainnet,
     arbitrumOne,
@@ -181,6 +208,7 @@ const config = createConfig({
     [hyperevmMainnet.id]: http(),
     [sepoliaTestnet.id]: http(),
     [baseSepolia.id]: http(),
+    [baseMainnet.id]: http(),
     [gnosisTestnet.id]: http(),
     [gnosisMainnet.id]: http(),
     [arbitrumOne.id]: http(),
@@ -220,6 +248,7 @@ function App() {
           hyperevmMainnet,
           sepoliaTestnet,
           baseSepolia,
+          baseMainnet,
           gnosisTestnet,
           gnosisMainnet,
           arbitrumOne,

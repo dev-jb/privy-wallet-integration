@@ -47,6 +47,7 @@ export interface BackendBridgeRequest {
   toToken: string; // USDT on Arbitrum
   amountWei: string; // stringified wei
   fromAddress: string; // smart wallet address
+  slippage?: number; // Optional slippage tolerance (e.g., 0.02 for 2%)
 }
 
 export interface BackendBridgeTransaction {
