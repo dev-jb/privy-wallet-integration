@@ -168,6 +168,19 @@ export function Dashboard() {
     },
   });
 
+  // Get Base ETH balance (for transfer functionality)
+  const {
+    data: baseEthBalance,
+    isLoading: isBaseEthBalanceLoading,
+    refetch: refetchBaseEthBalance,
+  } = useBalance({
+    address: smartWallet?.address as `0x${string}`,
+    chainId: baseChainId,
+    query: {
+      enabled: !!smartWallet?.address,
+    },
+  });
+
   // Get USDC token balance on Base
   // Note: We query Base balance even if current chainId is not Base
   // This allows us to check balance without switching chains
@@ -350,6 +363,21 @@ export function Dashboard() {
   );
   const [usdcBridgeAmount, setUsdcBridgeAmount] = useState<string>('');
   const [showUsdcBridgeModal, setShowUsdcBridgeModal] = useState(false);
+
+  // Base ETH Transfer state
+  const [baseEthTransferAmount, setBaseEthTransferAmount] =
+    useState<string>('');
+  const [baseEthTransferRecipient, setBaseEthTransferRecipient] =
+    useState<string>('');
+  const [baseEthTransferLoading, setBaseEthTransferLoading] = useState(false);
+  const [baseEthTransferError, setBaseEthTransferError] = useState<
+    string | null
+  >(null);
+  const [baseEthTransferTxHash, setBaseEthTransferTxHash] = useState<
+    string | null
+  >(null);
+  const [showBaseEthTransferModal, setShowBaseEthTransferModal] =
+    useState(false);
 
   // Ref to track chainId for async operations
   const chainIdRef = useRef<number>(chainId);
@@ -2321,6 +2349,135 @@ export function Dashboard() {
     refetchSmartWalletERC20,
     publicClient,
     chainIdRef,
+    getClientForChain,
+  ]);
+
+  // Function to transfer Base ETH
+  const executeBaseEthTransfer = useCallback(async () => {
+    console.log('[Base ETH Transfer] Starting transfer...');
+
+    if (!smartWallet?.address) {
+      const error = 'No smart wallet connected';
+      console.error('[Base ETH Transfer Error]', error);
+      setBaseEthTransferError(error);
+      return;
+    }
+
+    if (
+      !baseEthTransferRecipient ||
+      !baseEthTransferRecipient.startsWith('0x')
+    ) {
+      const error = 'Please enter a valid recipient address';
+      console.error('[Base ETH Transfer Error]', error);
+      setBaseEthTransferError(error);
+      return;
+    }
+
+    const transferAmountNum = parseFloat(baseEthTransferAmount);
+    if (
+      !baseEthTransferAmount ||
+      isNaN(transferAmountNum) ||
+      transferAmountNum <= 0
+    ) {
+      const error = 'Please enter a valid transfer amount greater than 0';
+      console.error('[Base ETH Transfer Error]', error);
+      setBaseEthTransferError(error);
+      return;
+    }
+
+    // Check balance
+    if (!baseEthBalance || baseEthBalance.value === BigInt(0)) {
+      const error = 'No ETH balance on Base. Please add ETH to your wallet.';
+      console.error('[Base ETH Transfer Error]', error);
+      setBaseEthTransferError(error);
+      setBaseEthTransferLoading(false);
+      return;
+    }
+
+    const amountWei = BigInt(Math.floor(transferAmountNum * 10 ** 18));
+    if (amountWei > baseEthBalance.value) {
+      const error = `Insufficient balance. Available: ${formatUnits(
+        baseEthBalance.value,
+        18
+      )} ETH, Requested: ${baseEthTransferAmount} ETH`;
+      console.error('[Base ETH Transfer Error]', error);
+      setBaseEthTransferError(error);
+      setBaseEthTransferLoading(false);
+      return;
+    }
+
+    try {
+      setBaseEthTransferLoading(true);
+      setBaseEthTransferError(null);
+      setBaseEthTransferTxHash(null);
+
+      // Get Base chain client using getClientForChain
+      console.log('[Base ETH Transfer] Getting Base chain client...');
+      let baseChainClient;
+      try {
+        baseChainClient = await getClientForChain({ id: baseChainId });
+        console.log(
+          '[Base ETH Transfer] Base chain client obtained successfully'
+        );
+      } catch (clientError: any) {
+        const error = `Failed to get Base chain client: ${
+          clientError?.message || 'Unknown error'
+        }`;
+        console.error('[Base ETH Transfer Error]', error, clientError);
+        setBaseEthTransferError(error);
+        setBaseEthTransferLoading(false);
+        return;
+      }
+
+      if (!baseChainClient) {
+        const error = 'Failed to get Base chain client';
+        console.error('[Base ETH Transfer Error]', error);
+        setBaseEthTransferError(error);
+        setBaseEthTransferLoading(false);
+        return;
+      }
+
+      // Send ETH transfer
+      console.log('[Base ETH Transfer] Sending transaction...', {
+        to: baseEthTransferRecipient,
+        amount: amountWei.toString(),
+        amountETH: baseEthTransferAmount,
+      });
+
+      const txHash = await baseChainClient.sendTransaction(
+        {
+          to: baseEthTransferRecipient as `0x${string}`,
+          value: amountWei,
+        },
+        {
+          uiOptions: {
+            showWalletUIs: false,
+          },
+        }
+      );
+
+      console.log('[Base ETH Transfer] Transfer submitted:', txHash);
+      setBaseEthTransferTxHash(txHash);
+
+      // Refresh balance after a delay
+      setTimeout(() => {
+        refetchBaseEthBalance();
+      }, 3000);
+    } catch (e: any) {
+      const errorMessage = e?.message || 'Base ETH transfer failed';
+      console.error('[Base ETH Transfer] Error:', e);
+      setBaseEthTransferError(errorMessage);
+    } finally {
+      setBaseEthTransferLoading(false);
+    }
+  }, [
+    smartWallet?.address,
+    baseEthTransferRecipient,
+    baseEthTransferAmount,
+    baseEthBalance,
+    baseChainId,
+    getClientForChain,
+    refetchBaseEthBalance,
   ]);
 
   // Function to reset token allowances (for testing)
@@ -3823,6 +3980,14 @@ export function Dashboard() {
                   >
                     Bridge USDC
                   </button>
+                  <button
+                    className="action-button"
+                    onClick={() => setShowBaseEthTransferModal(true)}
+                    title="Transfer Base ETH"
+                    style={{ marginLeft: '8px' }}
+                  >
+                    Transfer Base ETH
+                  </button>
                 </div>
               </div>
             ) : (
@@ -4269,6 +4434,220 @@ export function Dashboard() {
                   onClick={executeUsdcBridge}
                 >
                   {usdcBridgeLoading ? 'Bridging...' : 'Bridge USDC → HyperEVM'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Base ETH Transfer Modal */}
+      {showBaseEthTransferModal && (
+        <div className="modal-overlay">
+          <div className="modal">
+            <div className="modal-header">
+              <h2>Transfer Base ETH</h2>
+              <button
+                className="close-button"
+                onClick={() => {
+                  setShowBaseEthTransferModal(false);
+                  setBaseEthTransferError(null);
+                  setBaseEthTransferAmount('');
+                  setBaseEthTransferRecipient('');
+                }}
+              >
+                ×
+              </button>
+            </div>
+            <div className="modal-content">
+              <div className="smart-wallet-info-small">
+                <h4>Smart Wallet Info</h4>
+                <p>
+                  <strong>Smart Wallet Address:</strong>{' '}
+                  {formatAddress(smartWallet?.address || '')}
+                </p>
+                <div style={{ marginTop: '12px' }}>
+                  <h5 style={{ marginBottom: '8px' }}>Base ETH Balance:</h5>
+                  <p>
+                    <strong>ETH Balance (Base):</strong>{' '}
+                    {isBaseEthBalanceLoading
+                      ? 'Loading...'
+                      : baseEthBalance
+                      ? `${formatUnits(baseEthBalance.value, 18)} ETH`
+                      : '0 ETH'}
+                  </p>
+                  <p
+                    style={{
+                      fontSize: '12px',
+                      color: '#666',
+                      marginTop: '8px',
+                    }}
+                  >
+                    Note: Gas fees are sponsored by paymaster, but transaction
+                    value must come from wallet balance.
+                  </p>
+                </div>
+              </div>
+
+              <div className="input-group">
+                <label htmlFor="base-eth-recipient">Recipient Address</label>
+                <input
+                  id="base-eth-recipient"
+                  type="text"
+                  placeholder="0x..."
+                  value={baseEthTransferRecipient}
+                  onChange={(e) => {
+                    setBaseEthTransferRecipient(e.target.value);
+                    setBaseEthTransferError(null);
+                  }}
+                  className="modal-input"
+                />
+              </div>
+
+              <div className="input-group">
+                <label htmlFor="base-eth-amount">Amount (ETH)</label>
+                <div
+                  style={{ display: 'flex', gap: '8px', alignItems: 'center' }}
+                >
+                  <input
+                    id="base-eth-amount"
+                    type="number"
+                    step="0.000001"
+                    min="0"
+                    max={
+                      baseEthBalance
+                        ? formatUnits(baseEthBalance.value, 18)
+                        : undefined
+                    }
+                    placeholder="0.0"
+                    value={baseEthTransferAmount}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      if (value === '' || /^\d*\.?\d*$/.test(value)) {
+                        setBaseEthTransferAmount(value);
+                        setBaseEthTransferError(null);
+                      }
+                    }}
+                    disabled={
+                      baseEthTransferLoading ||
+                      !baseEthBalance ||
+                      baseEthBalance.value === BigInt(0)
+                    }
+                    className="modal-input"
+                    style={{ flex: 1 }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (baseEthBalance) {
+                        setBaseEthTransferAmount(
+                          formatUnits(baseEthBalance.value, 18)
+                        );
+                      }
+                    }}
+                    disabled={
+                      baseEthTransferLoading ||
+                      !baseEthBalance ||
+                      baseEthBalance.value === BigInt(0)
+                    }
+                    style={{
+                      padding: '10px 16px',
+                      fontSize: '14px',
+                      backgroundColor: '#f0f0f0',
+                      border: '1px solid #ddd',
+                      borderRadius: '4px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Max
+                  </button>
+                </div>
+                {baseEthBalance && (
+                  <div
+                    style={{
+                      fontSize: '12px',
+                      color: '#666',
+                      marginTop: '4px',
+                    }}
+                  >
+                    Available: {formatUnits(baseEthBalance.value, 18)} ETH
+                  </div>
+                )}
+              </div>
+
+              <div
+                style={{
+                  fontSize: '12px',
+                  color: '#666',
+                  marginTop: '8px',
+                  padding: '8px',
+                  backgroundColor: '#e7f3ff',
+                  borderRadius: '4px',
+                }}
+              >
+                <strong>Transfer Info:</strong> This will transfer ETH from your
+                smart wallet on Base to the recipient address. Gas fees are
+                sponsored by paymaster.
+              </div>
+
+              {baseEthTransferError && (
+                <div
+                  className="error-text"
+                  style={{
+                    marginTop: '12px',
+                    color: '#dc3545',
+                    padding: '12px',
+                    backgroundColor: '#f8d7da',
+                    borderRadius: '4px',
+                    border: '1px solid #f5c6cb',
+                    whiteSpace: 'pre-line',
+                  }}
+                >
+                  <strong>Error:</strong> {baseEthTransferError}
+                </div>
+              )}
+
+              {baseEthTransferTxHash && (
+                <div className="tx-hash" style={{ marginTop: '12px' }}>
+                  <span className="label">Transfer Tx:</span>
+                  <span className="value">{baseEthTransferTxHash}</span>
+                  <a
+                    href={`https://basescan.org/tx/${baseEthTransferTxHash}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ marginLeft: '8px' }}
+                  >
+                    View on BaseScan ↗
+                  </a>
+                </div>
+              )}
+
+              <div className="modal-actions">
+                <button
+                  className="cancel-button"
+                  onClick={() => {
+                    setShowBaseEthTransferModal(false);
+                    setBaseEthTransferError(null);
+                    setBaseEthTransferAmount('');
+                    setBaseEthTransferRecipient('');
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="send-button"
+                  disabled={
+                    baseEthTransferLoading ||
+                    !baseEthBalance ||
+                    baseEthBalance.value === BigInt(0) ||
+                    !baseEthTransferAmount ||
+                    parseFloat(baseEthTransferAmount) <= 0 ||
+                    !baseEthTransferRecipient ||
+                    !baseEthTransferRecipient.startsWith('0x')
+                  }
+                  onClick={executeBaseEthTransfer}
+                >
+                  {baseEthTransferLoading ? 'Transferring...' : 'Transfer ETH'}
                 </button>
               </div>
             </div>
