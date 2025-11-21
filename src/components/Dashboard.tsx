@@ -429,6 +429,22 @@ export function Dashboard() {
   const [usdcArbBridgeAmount, setUsdcArbBridgeAmount] = useState<string>('');
   const [showUsdcArbBridgeModal, setShowUsdcArbBridgeModal] = useState(false);
 
+  // USDC Bridge state (HyperEVM -> Arbitrum)
+  const [usdcHyperevmBridgeLoading, setUsdcHyperevmBridgeLoading] =
+    useState(false);
+  const [usdcHyperevmBridgeError, setUsdcHyperevmBridgeError] = useState<
+    string | null
+  >(null);
+  const [usdcHyperevmBridgeTxHash, setUsdcHyperevmBridgeTxHash] = useState<
+    string | null
+  >(null);
+  const [usdcHyperevmBridgeTxChainId, setUsdcHyperevmBridgeTxChainId] =
+    useState<number | null>(null);
+  const [usdcHyperevmBridgeAmount, setUsdcHyperevmBridgeAmount] =
+    useState<string>('');
+  const [showUsdcHyperevmBridgeModal, setShowUsdcHyperevmBridgeModal] =
+    useState(false);
+
   // Base ETH Transfer state
   const [baseEthTransferAmount, setBaseEthTransferAmount] =
     useState<string>('');
@@ -3354,6 +3370,825 @@ export function Dashboard() {
     refetchSmartWalletERC20,
   ]);
 
+  // Function to bridge USDC from HyperEVM to Arbitrum
+  const executeUsdcHyperevmBridge = useCallback(async () => {
+    console.log('[USDC HyperEVM Bridge] Starting bridge execution...');
+    console.log(
+      '[USDC HyperEVM Bridge] Target hyperevmChainId:',
+      hyperevmChainId
+    );
+
+    if (!smartWallet?.address) {
+      const error = 'No smart wallet connected';
+      console.error('[USDC HyperEVM Bridge Error]', error);
+      setUsdcHyperevmBridgeError(error);
+      return;
+    }
+
+    if (
+      !usdcHyperevmToken ||
+      usdcHyperevmToken === '0x0000000000000000000000000000000000000000'
+    ) {
+      const error = 'USDC HyperEVM token address not configured';
+      console.error('[USDC HyperEVM Bridge Error]', error);
+      setUsdcHyperevmBridgeError(error);
+      return;
+    }
+
+    if (
+      !usdcArbitrumToken ||
+      usdcArbitrumToken === '0x0000000000000000000000000000000000000000'
+    ) {
+      const error = 'USDC Arbitrum token address not configured';
+      console.error('[USDC HyperEVM Bridge Error]', error);
+      setUsdcHyperevmBridgeError(error);
+      return;
+    }
+
+    if (!usdcHyperevmBalance || usdcHyperevmBalance === BigInt(0)) {
+      const balanceStr = usdcHyperevmBalance
+        ? formatUnits(usdcHyperevmBalance, usdcHyperevmDecimals || 6)
+        : '0';
+      const error = `No USDC balance to bridge. Smart wallet: ${smartWallet.address}, Balance: ${balanceStr} USDC. Please ensure you have USDC tokens in your smart wallet on HyperEVM.`;
+      console.error('[USDC HyperEVM Bridge Error]', error);
+      setUsdcHyperevmBridgeError(error);
+      setUsdcHyperevmBridgeLoading(false);
+      return;
+    }
+
+    const bridgeAmountNum = parseFloat(usdcHyperevmBridgeAmount);
+    if (
+      !usdcHyperevmBridgeAmount ||
+      isNaN(bridgeAmountNum) ||
+      bridgeAmountNum <= 0
+    ) {
+      const error = 'Please enter a valid bridge amount greater than 0';
+      console.error('[USDC HyperEVM Bridge Error]', error);
+      setUsdcHyperevmBridgeError(error);
+      setUsdcHyperevmBridgeLoading(false);
+      return;
+    }
+
+    const usdcDecimalsValue = usdcHyperevmDecimals || 6;
+    const inputAmountWei = BigInt(
+      Math.floor(bridgeAmountNum * 10 ** usdcDecimalsValue)
+    );
+    if (
+      usdcHyperevmBalance !== undefined &&
+      inputAmountWei > usdcHyperevmBalance
+    ) {
+      const error = `Insufficient balance. Available: ${formatUnits(
+        usdcHyperevmBalance,
+        usdcDecimalsValue
+      )} USDC, Requested: ${usdcHyperevmBridgeAmount} USDC`;
+      console.error('[USDC HyperEVM Bridge Error]', error);
+      setUsdcHyperevmBridgeError(error);
+      setUsdcHyperevmBridgeLoading(false);
+      return;
+    }
+
+    const backendUrl = process.env.REACT_APP_BACKEND_URL;
+    if (!backendUrl) {
+      const error =
+        'Backend URL not configured. Please set REACT_APP_BACKEND_URL in .env file.';
+      console.error('[USDC HyperEVM Bridge Error]', error);
+      setUsdcHyperevmBridgeError(error);
+      setUsdcHyperevmBridgeLoading(false);
+      return;
+    }
+
+    try {
+      setUsdcHyperevmBridgeLoading(true);
+      setUsdcHyperevmBridgeError(null);
+      setUsdcHyperevmBridgeTxHash(null);
+
+      const amountWei = String(inputAmountWei);
+      console.log('[USDC HyperEVM Bridge] Parameters:', {
+        fromChainId: hyperevmChainId,
+        toChainId: arbitrumChainId,
+        fromToken: usdcHyperevmToken,
+        toToken: usdcArbitrumToken,
+        amountWei,
+        fromAddress: smartWallet.address,
+        backendUrl,
+      });
+
+      // Call backend to get bridge route with auto-slippage retry mechanism
+      const baseSlippage = Number(
+        process.env.REACT_APP_LIFI_SLIPPAGE || '0.005'
+      );
+      const slippageSteps = [
+        baseSlippage,
+        baseSlippage * 2,
+        baseSlippage * 4,
+        0.05,
+      ];
+      let backendResponse: any = null;
+      let lastError: any = null;
+
+      for (
+        let slippageAttempt = 0;
+        slippageAttempt < slippageSteps.length;
+        slippageAttempt++
+      ) {
+        const currentSlippage = slippageSteps[slippageAttempt];
+        console.log(
+          `[USDC HyperEVM Bridge] Attempt ${slippageAttempt + 1}/${
+            slippageSteps.length
+          } with slippage:`,
+          {
+            slippage: currentSlippage,
+            slippagePercent: currentSlippage * 100,
+          }
+        );
+
+        try {
+          backendResponse = await fetchBridgeTransactions({
+            fromChainId: hyperevmChainId,
+            toChainId: arbitrumChainId,
+            fromToken: usdcHyperevmToken,
+            toToken: usdcArbitrumToken,
+            amountWei,
+            fromAddress: smartWallet.address,
+            slippage: currentSlippage,
+          });
+
+          if (
+            backendResponse &&
+            backendResponse.transactions &&
+            backendResponse.transactions.length > 0
+          ) {
+            console.log(
+              `[USDC HyperEVM Bridge] Successfully fetched route with ${
+                currentSlippage * 100
+              }% slippage`
+            );
+            break;
+          }
+        } catch (fetchError: any) {
+          console.warn(
+            `[USDC HyperEVM Bridge] Failed to fetch route with ${
+              currentSlippage * 100
+            }% slippage:`,
+            fetchError
+          );
+          lastError = fetchError;
+
+          if (slippageAttempt < slippageSteps.length - 1) {
+            console.log(
+              `[USDC HyperEVM Bridge] Retrying with higher slippage...`
+            );
+            continue;
+          } else {
+            throw fetchError;
+          }
+        }
+      }
+
+      if (!backendResponse) {
+        throw (
+          lastError ||
+          new Error('Failed to fetch bridge route with any slippage tolerance')
+        );
+      }
+
+      console.log('[USDC HyperEVM Bridge] Backend response:', {
+        transactionCount: backendResponse.transactions.length,
+        stepsCount: (backendResponse as any).steps?.length || 0,
+        routeId: backendResponse.routeId,
+        estimatedTime: backendResponse.estimatedTime,
+      });
+
+      // Process steps sequentially
+      const steps = (backendResponse as any).steps || [];
+
+      if (steps.length === 0) {
+        console.warn(
+          '[USDC HyperEVM Bridge] No steps found, falling back to flat transactions array'
+        );
+        const sourceChainTransactions = backendResponse.transactions.filter(
+          (t: any) => !t.chainId || t.chainId === hyperevmChainId
+        );
+        if (sourceChainTransactions.length === 0) {
+          throw new Error(
+            'No transactions found for the source chain. Please ensure you are on HyperEVM network.'
+          );
+        }
+      } else {
+        console.log(
+          `[USDC HyperEVM Bridge] Found ${steps.length} step(s) to execute sequentially`
+        );
+
+        // Execute each step sequentially
+        for (let stepIndex = 0; stepIndex < steps.length; stepIndex++) {
+          const step = steps[stepIndex];
+          const stepTransactions = step.transactions || [];
+
+          console.log(
+            `[USDC HyperEVM Bridge] Executing Step ${stepIndex + 1}/${
+              steps.length
+            }:`,
+            {
+              stepId: step.stepId,
+              tool: step.tool,
+              fromChainId: step.fromChainId,
+              toChainId: step.toChainId,
+              transactionCount: stepTransactions.length,
+            }
+          );
+
+          if (stepTransactions.length === 0) {
+            console.warn(
+              `[USDC HyperEVM Bridge] Step ${
+                stepIndex + 1
+              } has no transactions, skipping`
+            );
+            continue;
+          }
+
+          const stepChainId = step.fromChainId;
+          console.log(
+            `[USDC HyperEVM Bridge] Step ${
+              stepIndex + 1
+            } requires chain ${stepChainId}`
+          );
+
+          let stepChainClient;
+          try {
+            stepChainClient = await getClientForChain({ id: stepChainId });
+            console.log(
+              `[USDC HyperEVM Bridge] Step ${
+                stepIndex + 1
+              } chain client obtained successfully`
+            );
+          } catch (clientError: any) {
+            const errorMessage = clientError?.message || 'Unknown error';
+            let userFriendlyError = `Failed to get chain client for step ${
+              stepIndex + 1
+            } (chain ${stepChainId}): ${errorMessage}`;
+
+            // Provide helpful guidance if chain is not configured
+            if (
+              errorMessage.includes('must be configured') ||
+              errorMessage.includes('not configured') ||
+              errorMessage.includes('dashboard')
+            ) {
+              const chainName =
+                stepChainId === hyperevmChainId
+                  ? 'HyperEVM'
+                  : stepChainId === arbitrumChainId
+                  ? 'Arbitrum One'
+                  : `Chain ${stepChainId}`;
+              userFriendlyError =
+                `Chain ${chainName} (${stepChainId}) is not configured in Privy Dashboard.\n\n` +
+                `To fix this:\n` +
+                `1. Go to https://dashboard.privy.io/\n` +
+                `2. Navigate to your app settings\n` +
+                `3. Go to Smart Wallets configuration\n` +
+                `4. Enable ${chainName} (Chain ID: ${stepChainId})\n` +
+                `5. Save the configuration\n\n` +
+                `Note: ${chainName} must be enabled in the Privy Dashboard for smart wallet operations.`;
+            }
+
+            console.error(
+              '[USDC HyperEVM Bridge Error]',
+              userFriendlyError,
+              clientError
+            );
+            setUsdcHyperevmBridgeError(userFriendlyError);
+            setUsdcHyperevmBridgeLoading(false);
+            return;
+          }
+
+          if (!stepChainClient) {
+            const error = `Failed to get chain client for step ${
+              stepIndex + 1
+            }`;
+            console.error('[USDC HyperEVM Bridge Error]', error);
+            setUsdcHyperevmBridgeError(error);
+            setUsdcHyperevmBridgeLoading(false);
+            return;
+          }
+
+          // Check ETH balance for this step's chain
+          try {
+            const stepChain = defineChain({
+              id: stepChainId,
+              name:
+                stepChainId === hyperevmChainId
+                  ? 'HyperEVM'
+                  : stepChainId === arbitrumChainId
+                  ? 'Arbitrum'
+                  : `Chain ${stepChainId}`,
+              network: stepChainId === hyperevmChainId ? 'unknown' : 'arbitrum',
+              nativeCurrency: {
+                decimals: 18,
+                name: 'Ethereum',
+                symbol: 'ETH',
+              },
+              rpcUrls: {
+                default: {
+                  http:
+                    stepChainId === hyperevmChainId
+                      ? ['https://rpc.hyperliquid.xyz/evm']
+                      : stepChainId === arbitrumChainId
+                      ? ['https://arb1.arbitrum.io/rpc']
+                      : [],
+                },
+                public: {
+                  http:
+                    stepChainId === hyperevmChainId
+                      ? ['https://rpc.hyperliquid.xyz/evm']
+                      : stepChainId === arbitrumChainId
+                      ? ['https://arb1.arbitrum.io/rpc']
+                      : [],
+                },
+              },
+            });
+
+            const stepPublicClient = createPublicClient({
+              chain: stepChain,
+              transport: http(),
+            });
+
+            const stepEthBalance = await stepPublicClient.getBalance({
+              address: smartWallet.address as `0x${string}`,
+            });
+
+            const stepTotalValueNeeded = stepTransactions.reduce(
+              (sum: bigint, t: any) => {
+                if (
+                  t.value &&
+                  typeof t.value === 'string' &&
+                  t.value.startsWith('0x')
+                ) {
+                  const hexValue = t.value.toLowerCase();
+                  if (hexValue !== '0x0' && hexValue !== '0x') {
+                    return sum + BigInt(hexValue);
+                  }
+                }
+                return sum;
+              },
+              BigInt(0)
+            );
+
+            if (stepEthBalance < stepTotalValueNeeded) {
+              const error = `Insufficient ETH balance on chain ${stepChainId} for Step ${
+                stepIndex + 1
+              }. Required: ${formatUnits(
+                stepTotalValueNeeded,
+                18
+              )} ETH, Available: ${formatUnits(
+                stepEthBalance,
+                18
+              )} ETH. Please add ETH to your wallet.`;
+              console.error('[USDC HyperEVM Bridge Error]', error);
+              setUsdcHyperevmBridgeError(error);
+              setUsdcHyperevmBridgeLoading(false);
+              return;
+            }
+          } catch (balanceError: any) {
+            console.warn(
+              `[USDC HyperEVM Bridge] Failed to check ETH balance for Step ${
+                stepIndex + 1
+              }:`,
+              balanceError
+            );
+          }
+
+          // Check allowance and add approval if needed
+          const stepHasApprovalTx = stepTransactions.some(
+            (t: any) =>
+              t.data?.startsWith('0x095ea7b3') ||
+              t.data?.startsWith('0x7af4e1e9')
+          );
+
+          if (!stepHasApprovalTx) {
+            try {
+              const contractTx =
+                stepTransactions.find(
+                  (t: any) =>
+                    !t.data?.startsWith('0x095ea7b3') &&
+                    !t.data?.startsWith('0x7af4e1e9')
+                ) || stepTransactions[stepTransactions.length - 1];
+
+              const spenderContract = contractTx.to as `0x${string}`;
+              let tokenAddress: string;
+
+              if (stepIndex === 0 && stepChainId === hyperevmChainId) {
+                tokenAddress = usdcHyperevmToken;
+              } else if (stepIndex === 1 && stepChainId === arbitrumChainId) {
+                tokenAddress = step.fromToken || usdcArbitrumToken;
+              } else {
+                tokenAddress = step.fromToken || '';
+              }
+
+              if (
+                tokenAddress &&
+                tokenAddress !== '0x0000000000000000000000000000000000000000'
+              ) {
+                const stepChainConfig = defineChain({
+                  id: stepChainId,
+                  name:
+                    stepChainId === hyperevmChainId
+                      ? 'HyperEVM'
+                      : stepChainId === arbitrumChainId
+                      ? 'Arbitrum'
+                      : `Chain ${stepChainId}`,
+                  network:
+                    stepChainId === hyperevmChainId ? 'unknown' : 'arbitrum',
+                  nativeCurrency: {
+                    decimals: 18,
+                    name: 'Ethereum',
+                    symbol: 'ETH',
+                  },
+                  rpcUrls: {
+                    default: {
+                      http:
+                        stepChainId === hyperevmChainId
+                          ? ['https://rpc.hyperliquid.xyz/evm']
+                          : stepChainId === arbitrumChainId
+                          ? ['https://arb1.arbitrum.io/rpc']
+                          : [],
+                    },
+                    public: {
+                      http:
+                        stepChainId === hyperevmChainId
+                          ? ['https://rpc.hyperliquid.xyz/evm']
+                          : stepChainId === arbitrumChainId
+                          ? ['https://arb1.arbitrum.io/rpc']
+                          : [],
+                    },
+                  },
+                });
+
+                const stepPublicClient = createPublicClient({
+                  chain: stepChainConfig,
+                  transport: http(),
+                });
+
+                let requiredAmount = inputAmountWei;
+                try {
+                  const tokenBalance = await stepPublicClient.readContract({
+                    address: tokenAddress as `0x${string}`,
+                    abi: [
+                      {
+                        name: 'balanceOf',
+                        type: 'function',
+                        stateMutability: 'view',
+                        inputs: [{ name: 'account', type: 'address' }],
+                        outputs: [{ name: '', type: 'uint256' }],
+                      },
+                    ],
+                    functionName: 'balanceOf',
+                    args: [smartWallet.address as `0x${string}`],
+                  });
+                  requiredAmount = tokenBalance || maxUint256;
+                } catch (balanceError) {
+                  requiredAmount = maxUint256;
+                }
+
+                const currentAllowance = await stepPublicClient.readContract({
+                  address: tokenAddress as `0x${string}`,
+                  abi: [
+                    {
+                      name: 'allowance',
+                      type: 'function',
+                      stateMutability: 'view',
+                      inputs: [
+                        { name: 'owner', type: 'address' },
+                        { name: 'spender', type: 'address' },
+                      ],
+                      outputs: [{ name: '', type: 'uint256' }],
+                    },
+                  ],
+                  functionName: 'allowance',
+                  args: [smartWallet.address as `0x${string}`, spenderContract],
+                });
+
+                const allowance = currentAllowance || BigInt(0);
+
+                if (allowance < requiredAmount) {
+                  const approvalData = encodeFunctionData({
+                    abi: [
+                      {
+                        name: 'approve',
+                        type: 'function',
+                        stateMutability: 'nonpayable',
+                        inputs: [
+                          { name: 'spender', type: 'address' },
+                          { name: 'amount', type: 'uint256' },
+                        ],
+                        outputs: [{ name: '', type: 'bool' }],
+                      },
+                    ],
+                    functionName: 'approve',
+                    args: [spenderContract, maxUint256],
+                  });
+
+                  stepTransactions.unshift({
+                    to: tokenAddress,
+                    data: approvalData,
+                    value: '0x0',
+                    chainId: stepChainId,
+                  });
+                }
+              }
+            } catch (error: any) {
+              console.warn(
+                `[USDC HyperEVM Bridge] Step ${
+                  stepIndex + 1
+                } - Failed to check allowance:`,
+                error
+              );
+            }
+          }
+
+          // Prepare transactions for this step
+          const stepCalls = stepTransactions.map((t: any) => {
+            let valueBigInt: bigint = BigInt(0);
+
+            if (
+              t.value &&
+              typeof t.value === 'string' &&
+              t.value.startsWith('0x')
+            ) {
+              const hexValue = t.value.toLowerCase();
+              if (hexValue !== '0x0' && hexValue !== '0x') {
+                valueBigInt = BigInt(hexValue);
+              }
+            }
+
+            return {
+              to: t.to as `0x${string}`,
+              data: (t.data || '0x') as `0x${string}`,
+              value: valueBigInt,
+            };
+          });
+
+          // Execute transactions for this step
+          let stepTxHash: string;
+          try {
+            stepTxHash = await stepChainClient.sendTransaction(
+              { calls: stepCalls },
+              {
+                uiOptions: {
+                  showWalletUIs: false,
+                },
+              }
+            );
+
+            if (stepIndex === 0) {
+              setUsdcHyperevmBridgeTxHash(stepTxHash);
+              setUsdcHyperevmBridgeTxChainId(stepChainId);
+            }
+
+            // Wait for first step to complete if there are multiple steps
+            if (stepIndex === 0 && steps.length > 1) {
+              try {
+                const stepChainConfig = defineChain({
+                  id: stepChainId,
+                  name:
+                    stepChainId === hyperevmChainId
+                      ? 'HyperEVM'
+                      : stepChainId === arbitrumChainId
+                      ? 'Arbitrum'
+                      : `Chain ${stepChainId}`,
+                  network:
+                    stepChainId === hyperevmChainId ? 'unknown' : 'arbitrum',
+                  nativeCurrency: {
+                    decimals: 18,
+                    name: 'Ethereum',
+                    symbol: 'ETH',
+                  },
+                  rpcUrls: {
+                    default: {
+                      http:
+                        stepChainId === hyperevmChainId
+                          ? ['https://rpc.hyperliquid.xyz/evm']
+                          : stepChainId === arbitrumChainId
+                          ? ['https://arb1.arbitrum.io/rpc']
+                          : [],
+                    },
+                    public: {
+                      http:
+                        stepChainId === hyperevmChainId
+                          ? ['https://rpc.hyperliquid.xyz/evm']
+                          : stepChainId === arbitrumChainId
+                          ? ['https://arb1.arbitrum.io/rpc']
+                          : [],
+                    },
+                  },
+                });
+
+                const stepPublicClient = createPublicClient({
+                  chain: stepChainConfig,
+                  transport: http(),
+                });
+
+                const receipt =
+                  await stepPublicClient.waitForTransactionReceipt({
+                    hash: stepTxHash as `0x${string}`,
+                    timeout: 120000,
+                  });
+
+                if (receipt.status === 'success') {
+                  console.log(
+                    `[USDC HyperEVM Bridge] Step ${
+                      stepIndex + 1
+                    } transaction confirmed successfully`
+                  );
+                  await new Promise((resolve) => setTimeout(resolve, 60000));
+                } else {
+                  const error = `Step ${
+                    stepIndex + 1
+                  } transaction reverted. The bridge transaction failed and your funds were returned (minus gas fees).`;
+                  throw new Error(error);
+                }
+              } catch (receiptError: any) {
+                console.warn(
+                  `[USDC HyperEVM Bridge] Could not verify transaction receipt, proceeding anyway...`
+                );
+                await new Promise((resolve) => setTimeout(resolve, 60000));
+              }
+            }
+          } catch (stepError: any) {
+            console.error(
+              `[USDC HyperEVM Bridge] Step ${stepIndex + 1} execution error:`,
+              stepError
+            );
+
+            let userFriendlyError =
+              stepError?.message || `Step ${stepIndex + 1} execution failed`;
+
+            const errorString = `${stepError?.message || ''} ${
+              stepError?.details || ''
+            }`.toLowerCase();
+
+            if (
+              errorString.includes('return amount') ||
+              errorString.includes('slippage') ||
+              errorString.includes('expired')
+            ) {
+              userFriendlyError =
+                `Bridge route may have expired or exchange rate changed.\n` +
+                `Please try again to get a fresh bridge route.`;
+            } else if (
+              errorString.includes('allowance') ||
+              errorString.includes('transfer_from_failed')
+            ) {
+              userFriendlyError = `Token approval issue. Please try again or manually approve the contract.`;
+            } else if (
+              errorString.includes('balance') ||
+              errorString.includes('insufficient')
+            ) {
+              userFriendlyError = `Insufficient balance. Please ensure you have enough tokens and ETH.`;
+            }
+
+            setUsdcHyperevmBridgeError(userFriendlyError);
+            setUsdcHyperevmBridgeLoading(false);
+            return;
+          }
+        }
+
+        console.log('[USDC HyperEVM Bridge] All steps executed successfully');
+        setUsdcHyperevmBridgeLoading(false);
+        return;
+      }
+
+      // Legacy code path for flat transactions array
+      const sourceChainTransactions = backendResponse.transactions.filter(
+        (t: any) => !t.chainId || t.chainId === hyperevmChainId
+      );
+
+      if (sourceChainTransactions.length === 0) {
+        throw new Error(
+          'No transactions found for the source chain. Please ensure you are on HyperEVM network.'
+        );
+      }
+
+      // Get HyperEVM chain client
+      console.log(
+        '[USDC HyperEVM Bridge] Getting HyperEVM chain client using getClientForChain...'
+      );
+      let hyperevmChainClient;
+      try {
+        hyperevmChainClient = await getClientForChain({ id: hyperevmChainId });
+        console.log(
+          '[USDC HyperEVM Bridge] HyperEVM chain client obtained successfully'
+        );
+      } catch (clientError: any) {
+        const errorMessage = clientError?.message || 'Unknown error';
+        let userFriendlyError = `Failed to get HyperEVM chain client: ${errorMessage}`;
+
+        // Provide helpful guidance if chain is not configured
+        if (
+          errorMessage.includes('must be configured') ||
+          errorMessage.includes('not configured') ||
+          errorMessage.includes('dashboard')
+        ) {
+          userFriendlyError =
+            `HyperEVM (Chain ID: ${hyperevmChainId}) is not configured in Privy Dashboard.\n\n` +
+            `To fix this:\n` +
+            `1. Go to https://dashboard.privy.io/\n` +
+            `2. Navigate to your app settings\n` +
+            `3. Go to Smart Wallets configuration\n` +
+            `4. Enable HyperEVM (Chain ID: ${hyperevmChainId})\n` +
+            `5. Save the configuration\n\n` +
+            `Note: HyperEVM must be enabled in the Privy Dashboard for smart wallet operations.`;
+        }
+
+        console.error(
+          '[USDC HyperEVM Bridge Error]',
+          userFriendlyError,
+          clientError
+        );
+        setUsdcHyperevmBridgeError(userFriendlyError);
+        setUsdcHyperevmBridgeLoading(false);
+        return;
+      }
+
+      if (!hyperevmChainClient) {
+        const error = 'Failed to get HyperEVM chain client';
+        console.error('[USDC HyperEVM Bridge Error]', error);
+        setUsdcHyperevmBridgeError(error);
+        setUsdcHyperevmBridgeLoading(false);
+        return;
+      }
+
+      // Prepare and execute transactions
+      const calls = sourceChainTransactions.map((t: any) => {
+        let valueBigInt: bigint = BigInt(0);
+        if (
+          t.value &&
+          typeof t.value === 'string' &&
+          t.value.startsWith('0x')
+        ) {
+          const hexValue = t.value.toLowerCase();
+          if (hexValue !== '0x0' && hexValue !== '0x') {
+            valueBigInt = BigInt(hexValue);
+          }
+        }
+        return {
+          to: t.to as `0x${string}`,
+          data: (t.data || '0x') as `0x${string}`,
+          value: valueBigInt,
+        };
+      });
+
+      try {
+        const txHash = await hyperevmChainClient.sendTransaction(
+          { calls },
+          {
+            uiOptions: {
+              showWalletUIs: false,
+            },
+          }
+        );
+        console.log(
+          '[USDC HyperEVM Bridge] Bridge transaction submitted:',
+          txHash
+        );
+        setUsdcHyperevmBridgeTxHash(txHash);
+        setUsdcHyperevmBridgeTxChainId(hyperevmChainId);
+
+        setTimeout(() => {
+          refetchUsdcHyperevmBalance();
+          refetchSmartWalletERC20();
+        }, 3000);
+      } catch (txError: any) {
+        console.error(
+          '[USDC HyperEVM Bridge] Bridge transaction error:',
+          txError
+        );
+        let userFriendlyError = txError?.message || 'Bridge transaction failed';
+        setUsdcHyperevmBridgeError(userFriendlyError);
+        setUsdcHyperevmBridgeLoading(false);
+        return;
+      }
+
+      console.log('[USDC HyperEVM Bridge] Bridge initiated successfully');
+    } catch (e: any) {
+      const errorMessage = e?.message || 'USDC HyperEVM Bridge failed';
+      console.error('[USDC HyperEVM Bridge] Error:', e);
+      setUsdcHyperevmBridgeError(errorMessage);
+    } finally {
+      setUsdcHyperevmBridgeLoading(false);
+    }
+  }, [
+    smartWallet?.address,
+    usdcHyperevmToken,
+    usdcArbitrumToken,
+    usdcHyperevmBalance,
+    usdcHyperevmDecimals,
+    usdcHyperevmBridgeAmount,
+    hyperevmChainId,
+    arbitrumChainId,
+    getClientForChain,
+    refetchUsdcHyperevmBalance,
+    refetchSmartWalletERC20,
+  ]);
+
   // Function to reset token allowances (for testing)
   const resetAllowances = useCallback(async () => {
     console.log('[Reset Allowances] Starting allowance reset...');
@@ -4890,6 +5725,214 @@ export function Dashboard() {
                 style={{ marginLeft: '8px' }}
               >
                 View on HyperEVM Explorer ↗
+              </a>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Bridge: USDC (HyperEVM) → USDC (Arbitrum) */}
+      <div className="info-card">
+        <h2>Bridge USDC (HyperEVM) → USDC (Arbitrum)</h2>
+        {(!usdcHyperevmToken ||
+          usdcHyperevmToken === '0x0000000000000000000000000000000000000000' ||
+          !usdcArbitrumToken ||
+          usdcArbitrumToken ===
+            '0x0000000000000000000000000000000000000000') && (
+          <div
+            style={{
+              marginBottom: '16px',
+              padding: '12px',
+              backgroundColor: '#fff3cd',
+              borderRadius: '4px',
+              border: '1px solid #ffc107',
+              color: '#856404',
+            }}
+          >
+            <strong>Configuration Required:</strong>
+            <br />
+            Please set USDC token addresses in your .env file:
+            <br />• REACT_APP_USDC_HYPEREVM_TOKEN_ADDRESS (currently:{' '}
+            {usdcHyperevmToken || 'NOT SET'})
+            <br />• REACT_APP_USDC_ARBITRUM_TOKEN_ADDRESS (currently:{' '}
+            {usdcArbitrumToken || 'NOT SET'} - defaults to Arbitrum One USDC)
+          </div>
+        )}
+        <div className="smart-wallet-balance">
+          <div className="balance-item">
+            <span className="label">USDC Balance (HyperEVM):</span>
+            <span className="value">
+              {isUsdcHyperevmBalanceLoading
+                ? 'Loading...'
+                : usdcHyperevmBalance !== undefined
+                ? `${formatUnits(
+                    usdcHyperevmBalance,
+                    usdcHyperevmDecimals || 6
+                  )} USDC`
+                : '0 USDC'}
+            </span>
+          </div>
+          <div className="balance-item" style={{ marginTop: '8px' }}>
+            <span className="label">USDC Balance (Arbitrum):</span>
+            <span className="value">
+              {isUsdcArbitrumBalanceLoading
+                ? 'Loading...'
+                : usdcArbitrumBalance !== undefined
+                ? `${formatUnits(
+                    usdcArbitrumBalance,
+                    usdcArbitrumDecimals || 6
+                  )} USDC`
+                : '0 USDC'}
+            </span>
+          </div>
+        </div>
+        <div style={{ marginBottom: '16px' }}>
+          <label
+            htmlFor="usdc-hyperevm-bridge-amount"
+            style={{
+              display: 'block',
+              marginBottom: '8px',
+              fontWeight: 'bold',
+            }}
+          >
+            Bridge Amount (USDC):
+          </label>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <input
+              id="usdc-hyperevm-bridge-amount"
+              type="number"
+              step="0.000001"
+              min="0"
+              max={
+                usdcHyperevmBalance
+                  ? formatUnits(usdcHyperevmBalance, usdcHyperevmDecimals || 6)
+                  : undefined
+              }
+              placeholder="0.0"
+              value={usdcHyperevmBridgeAmount}
+              onChange={(e) => {
+                const value = e.target.value;
+                if (value === '' || /^\d*\.?\d*$/.test(value)) {
+                  setUsdcHyperevmBridgeAmount(value);
+                  setUsdcHyperevmBridgeError(null);
+                }
+              }}
+              disabled={
+                usdcHyperevmBridgeLoading ||
+                !usdcHyperevmBalance ||
+                usdcHyperevmBalance === BigInt(0)
+              }
+              style={{
+                flex: 1,
+                padding: '10px',
+                fontSize: '16px',
+                border: '1px solid #ddd',
+                borderRadius: '4px',
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => {
+                if (usdcHyperevmBalance) {
+                  setUsdcHyperevmBridgeAmount(
+                    formatUnits(usdcHyperevmBalance, usdcHyperevmDecimals || 6)
+                  );
+                }
+              }}
+              disabled={
+                usdcHyperevmBridgeLoading ||
+                !usdcHyperevmBalance ||
+                usdcHyperevmBalance === BigInt(0)
+              }
+              style={{
+                padding: '10px 16px',
+                fontSize: '14px',
+                backgroundColor: '#f0f0f0',
+                border: '1px solid #ddd',
+                borderRadius: '4px',
+                cursor: 'pointer',
+              }}
+            >
+              Max
+            </button>
+          </div>
+          {usdcHyperevmBalance && (
+            <div style={{ fontSize: '12px', color: '#666', marginTop: '4px' }}>
+              Available:{' '}
+              {formatUnits(usdcHyperevmBalance, usdcHyperevmDecimals || 6)} USDC
+            </div>
+          )}
+          <div
+            style={{
+              fontSize: '12px',
+              color: '#666',
+              marginTop: '8px',
+              padding: '8px',
+              backgroundColor: '#e7f3ff',
+              borderRadius: '4px',
+            }}
+          >
+            <strong>Bridge Info:</strong> This will bridge USDC from HyperEVM to
+            USDC on Arbitrum. The bridge may take a few minutes to complete.
+            You'll receive USDC on Arbitrum after the bridge completes.
+          </div>
+        </div>
+
+        <div className="actions-row">
+          <button
+            className="action-button"
+            disabled={
+              usdcHyperevmBridgeLoading ||
+              !usdcHyperevmToken ||
+              !usdcArbitrumToken ||
+              !usdcHyperevmBridgeAmount ||
+              parseFloat(usdcHyperevmBridgeAmount) <= 0 ||
+              !usdcHyperevmBalance ||
+              usdcHyperevmBalance === BigInt(0)
+            }
+            onClick={executeUsdcHyperevmBridge}
+          >
+            {usdcHyperevmBridgeLoading
+              ? 'Bridging...'
+              : 'Bridge USDC (HyperEVM) → USDC (Arbitrum)'}
+          </button>
+        </div>
+        {usdcHyperevmBridgeError && (
+          <div
+            className="error-text"
+            style={{
+              marginTop: '12px',
+              color: '#dc3545',
+              padding: '12px',
+              backgroundColor: '#f8d7da',
+              borderRadius: '4px',
+              border: '1px solid #f5c6cb',
+            }}
+          >
+            <strong>Error:</strong> {usdcHyperevmBridgeError}
+          </div>
+        )}
+        {usdcHyperevmBridgeTxHash && (
+          <div className="tx-hash" style={{ marginTop: '12px' }}>
+            <span className="label">Bridge Tx:</span>
+            <span className="value">{usdcHyperevmBridgeTxHash}</span>
+            {usdcHyperevmBridgeTxChainId === hyperevmChainId ? (
+              <a
+                href={`https://explorer.hyperevm.com/tx/${usdcHyperevmBridgeTxHash}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ marginLeft: '8px' }}
+              >
+                View on HyperEVM Explorer ↗
+              </a>
+            ) : (
+              <a
+                href={`https://arbiscan.io/tx/${usdcHyperevmBridgeTxHash}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ marginLeft: '8px' }}
+              >
+                View on Arbiscan ↗
               </a>
             )}
           </div>
