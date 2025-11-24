@@ -83,3 +83,117 @@ export async function fetchBridgeTransactions(
   }
   return json;
 }
+
+// Changelly On-Ramp API Types
+export interface ChangellyPaymentMethodOffer {
+  offerId: string;
+  amountExpectedTo: string;
+  method: string;
+  methodName: string;
+  rate: string;
+  invertedRate: string;
+  fee: string;
+}
+
+export interface ChangellyOffer {
+  providerCode: string;
+  offerId: string;
+  rate: string;
+  invertedRate: string;
+  fee: string;
+  amountFrom: string;
+  amountExpectedTo: string;
+  paymentMethodOffer: ChangellyPaymentMethodOffer[];
+  additionalData?: Record<string, unknown>;
+  errorType?: string;
+  errorMessage?: string;
+  errorDetails?: unknown;
+}
+
+export interface ChangellyOffersRequest {
+  currencyFrom: string; // e.g., "USD", "EUR"
+  currencyTo: string; // e.g., "USDCBASE", "USDC"
+  amountFrom: string; // e.g., "100"
+  country: string; // e.g., "PH", "US", "FR"
+}
+
+export interface ChangellyCreateOrderRequest {
+  externalOrderId: string;
+  externalUserId: string;
+  providerCode: string;
+  currencyFrom: string;
+  currencyTo: string;
+  amountFrom: string;
+  country: string;
+  state?: string;
+  walletAddress: string;
+  paymentMethod: string;
+  returnSuccessUrl: string;
+  returnFailedUrl: string;
+}
+
+export interface ChangellyCreateOrderResponse {
+  redirectUrl: string;
+  returnFailedUrl: string;
+  returnSuccessUrl: string;
+  orderId: string;
+  externalUserId: string;
+  externalOrderId: string;
+  providerCode: string;
+  type: string;
+  currencyFrom: string;
+  currencyTo: string;
+  amountFrom: string;
+  country: string;
+  state?: string;
+  ip?: string | null;
+  walletAddress: string;
+  walletExtraId?: string | null;
+  refundAddress?: string | null;
+  paymentMethod: string;
+  userAgent?: string | null;
+  metadata?: unknown;
+  createdAt: string;
+}
+
+export async function fetchChangellyOffers(
+  params: ChangellyOffersRequest
+): Promise<ChangellyOffer[]> {
+  if (!BASE_URL) throw new Error('Missing REACT_APP_BACKEND_URL');
+  const queryParams = new URLSearchParams({
+    currencyFrom: params.currencyFrom,
+    currencyTo: params.currencyTo,
+    amountFrom: params.amountFrom,
+    country: params.country,
+  });
+  const res = await fetch(
+    `${BASE_URL}/api/changelly/onramp/offers?${queryParams.toString()}`,
+    {
+      method: 'GET',
+      headers: { 'Content-Type': 'application/json' },
+    }
+  );
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Changelly offers error: ${res.status} ${text}`);
+  }
+  const json = (await res.json()) as ChangellyOffer[];
+  return json;
+}
+
+export async function createChangellyOrder(
+  payload: ChangellyCreateOrderRequest
+): Promise<ChangellyCreateOrderResponse> {
+  if (!BASE_URL) throw new Error('Missing REACT_APP_BACKEND_URL');
+  const res = await fetch(`${BASE_URL}/api/changelly/orders`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Changelly order error: ${res.status} ${text}`);
+  }
+  const json = (await res.json()) as ChangellyCreateOrderResponse;
+  return json;
+}

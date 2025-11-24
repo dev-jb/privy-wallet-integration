@@ -21,6 +21,7 @@ import { useSmartWallet } from '../hooks/useSmartWallet';
 import { useSmartWalletTransactions } from '../hooks/useSmartWalletTransactions';
 import { useSmartWallets } from '@privy-io/react-auth/smart-wallets';
 import { OnrampTransak } from './OnrampTransak';
+import { ChangellyOnramp } from './ChangellyOnramp';
 import {
   fetchSwapTransactions,
   fetchBridgeTransactions,
@@ -4831,6 +4832,23 @@ export function Dashboard() {
           onSuccess={() => {
             refreshSmartWallet();
             refetchSmartWalletERC20();
+          }}
+        />
+      </div>
+
+      {/* Changelly Onramp: Buy USDC on Base */}
+      <div className="info-card">
+        <h2>Buy USDC (Base) with Fiat</h2>
+        <ChangellyOnramp
+          currencyFrom="USD"
+          currencyTo="USDCBASE"
+          onSuccess={() => {
+            refreshSmartWallet();
+            refetchUsdcBaseBalance();
+            refetchSmartWalletERC20();
+          }}
+          onError={(error) => {
+            console.error('[Changelly Onramp Error]', error);
           }}
         />
       </div>

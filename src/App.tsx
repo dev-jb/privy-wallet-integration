@@ -1,4 +1,5 @@
 import React from 'react';
+import { BrowserRouter } from 'react-router-dom';
 import { PrivyProvider } from '@privy-io/react-auth';
 import { SmartWalletsProvider } from '@privy-io/react-auth/smart-wallets';
 import { WagmiProvider } from '@privy-io/wagmi';
@@ -273,9 +274,11 @@ function App() {
       >
         <QueryClientProvider client={queryClient}>
           <WagmiProvider config={config}>
-            <div className="App">
-              <AuthApp />
-            </div>
+            <BrowserRouter>
+              <div className="App">
+                <AuthApp />
+              </div>
+            </BrowserRouter>
           </WagmiProvider>
         </QueryClientProvider>
       </SmartWalletsProvider>

@@ -1,5 +1,7 @@
 import { usePrivy } from '@privy-io/react-auth';
+import { Routes, Route, Navigate } from 'react-router-dom';
 import { Dashboard } from './Dashboard';
+import { OnrampSuccess } from './OnrampSuccess';
 
 export function AuthApp() {
   const { ready, authenticated, login } = usePrivy();
@@ -32,5 +34,12 @@ export function AuthApp() {
   }
 
   // Show dashboard if user is authenticated
-  return <Dashboard />;
+  return (
+    <Routes>
+      <Route path="/" element={<Dashboard />} />
+      <Route path="/success" element={<OnrampSuccess />} />
+      <Route path="/failed" element={<Navigate to="/" replace />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
 }
