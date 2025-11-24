@@ -20,7 +20,6 @@ import {
 import { useSmartWallet } from '../hooks/useSmartWallet';
 import { useSmartWalletTransactions } from '../hooks/useSmartWalletTransactions';
 import { useSmartWallets } from '@privy-io/react-auth/smart-wallets';
-import { OnrampTransak } from './OnrampTransak';
 import { ChangellyOnramp } from './ChangellyOnramp';
 import {
   fetchSwapTransactions,
@@ -4823,17 +4822,6 @@ export function Dashboard() {
             Logout
           </button>
         </div>
-      </div>
-
-      {/* Onramp: Transak. Not used for now */}
-      <div className="info-card">
-        <h2>Buy Crypto</h2>
-        <OnrampTransak
-          onSuccess={() => {
-            refreshSmartWallet();
-            refetchSmartWalletERC20();
-          }}
-        />
       </div>
 
       {/* Changelly Onramp: Buy USDC on Base */}
