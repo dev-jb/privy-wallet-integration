@@ -33,10 +33,12 @@
     "eject": "react-scripts eject",
     "pm2:dev": "pm2 start ecosystem.config.js --only privy-app-dev",
     "pm2:prod": "npm run build && pm2 start ecosystem.config.js --only privy-app-prod",
+    "pm2:https": "npm run build && pm2 start ecosystem.config.js --only privy-fe-https",
     "pm2:stop": "pm2 stop all",
     "pm2:delete": "pm2 delete all",
     "pm2:logs": "pm2 logs",
-    "pm2:status": "pm2 status"
+    "pm2:status": "pm2 status",
+    "ssl:generate": "bash generate-ssl.sh"
   },
   "eslintConfig": {
     "extends": [
@@ -57,6 +59,7 @@
     ]
   },
   "devDependencies": {
+    "http-server": "^14.1.1",
     "serve": "^14.2.5"
   }
 }
