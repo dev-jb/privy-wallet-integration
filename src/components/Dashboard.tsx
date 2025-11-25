@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { usePrivy } from '@privy-io/react-auth';
 import { useWallets } from '@privy-io/react-auth';
 import {
@@ -20,13 +21,13 @@ import {
 import { useSmartWallet } from '../hooks/useSmartWallet';
 import { useSmartWalletTransactions } from '../hooks/useSmartWalletTransactions';
 import { useSmartWallets } from '@privy-io/react-auth/smart-wallets';
-import { ChangellyOnramp } from './ChangellyOnramp';
 import {
   fetchSwapTransactions,
   fetchBridgeTransactions,
 } from '../utils/backend';
 
 export function Dashboard() {
+  const navigate = useNavigate();
   const { user, logout, ready } = usePrivy();
   const { wallets } = useWallets();
   const { switchChain } = useSwitchChain();
@@ -4818,27 +4819,21 @@ export function Dashboard() {
                 </span>
               )}
           </div>
+          <button
+            onClick={() => navigate('/onramp')}
+            className="action-button"
+            style={{
+              marginRight: '12px',
+              backgroundColor: '#6366f1',
+              border: '1px solid #6366f1',
+            }}
+          >
+            Onramp
+          </button>
           <button onClick={logout} className="logout-button">
             Logout
           </button>
         </div>
-      </div>
-
-      {/* Changelly Onramp: Buy USDC on Base */}
-      <div className="info-card">
-        <h2>Buy USDC (Base) with Fiat</h2>
-        <ChangellyOnramp
-          currencyFrom="USD"
-          currencyTo="USDCBASE"
-          onSuccess={() => {
-            refreshSmartWallet();
-            refetchUsdcBaseBalance();
-            refetchSmartWalletERC20();
-          }}
-          onError={(error) => {
-            console.error('[Changelly Onramp Error]', error);
-          }}
-        />
       </div>
 
       {/* Swap: HYPE -> USDT0 */}
@@ -5283,250 +5278,6 @@ export function Dashboard() {
             contracts. Use this to test the approval flow.
           </div>
         </div>
-      </div>
-
-      {/* Bridge: USDC (Base) → USDC (HyperEVM) */}
-      <div className="info-card">
-        <h2>Bridge USDC (Base) → USDC (HyperEVM)</h2>
-        {(!usdcBaseToken ||
-          usdcBaseToken === '0x0000000000000000000000000000000000000000' ||
-          !usdcHyperevmToken ||
-          usdcHyperevmToken ===
-            '0x0000000000000000000000000000000000000000') && (
-          <div
-            style={{
-              marginBottom: '16px',
-              padding: '12px',
-              backgroundColor: '#fff3cd',
-              borderRadius: '4px',
-              border: '1px solid #ffc107',
-              color: '#856404',
-            }}
-          >
-            <strong>Configuration Required:</strong>
-            <br />
-            Please set USDC token addresses in your .env file:
-            <br />• REACT_APP_USDC_BASE_TOKEN_ADDRESS (currently:{' '}
-            {usdcBaseToken || 'NOT SET'} - defaults to Base mainnet USDC)
-            <br />• REACT_APP_USDC_HYPEREVM_TOKEN_ADDRESS (currently:{' '}
-            {usdcHyperevmToken || 'NOT SET'})
-          </div>
-        )}
-        <div className="smart-wallet-balance">
-          <div className="balance-item">
-            <span className="label">USDC Balance (Base):</span>
-            <span className="value">
-              {isUsdcBaseBalanceLoading
-                ? 'Loading...'
-                : usdcBaseBalance !== undefined
-                ? `${formatUnits(usdcBaseBalance, usdcBaseDecimals || 6)} USDC`
-                : '0 USDC'}
-            </span>
-          </div>
-          <div className="balance-item" style={{ marginTop: '8px' }}>
-            <span className="label">USDC Balance (HyperEVM):</span>
-            <span className="value">
-              {isUsdcHyperevmBalanceLoading
-                ? 'Loading...'
-                : usdcHyperevmBalance !== undefined
-                ? `${formatUnits(
-                    usdcHyperevmBalance,
-                    usdcHyperevmDecimals || 6
-                  )} USDC`
-                : '0 USDC'}
-            </span>
-          </div>
-        </div>
-        <div style={{ marginBottom: '16px' }}>
-          <label
-            htmlFor="usdc-bridge-amount"
-            style={{
-              display: 'block',
-              marginBottom: '8px',
-              fontWeight: 'bold',
-            }}
-          >
-            Bridge Amount (USDC):
-          </label>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-            <input
-              id="usdc-bridge-amount"
-              type="number"
-              step="0.000001"
-              min="0"
-              max={
-                usdcBaseBalance
-                  ? formatUnits(usdcBaseBalance, usdcBaseDecimals || 6)
-                  : undefined
-              }
-              placeholder="0.0"
-              value={usdcBridgeAmount}
-              onChange={(e) => {
-                const value = e.target.value;
-                if (value === '' || /^\d*\.?\d*$/.test(value)) {
-                  setUsdcBridgeAmount(value);
-                  setUsdcBridgeError(null);
-                }
-              }}
-              disabled={
-                usdcBridgeLoading ||
-                !usdcBaseBalance ||
-                usdcBaseBalance === BigInt(0)
-              }
-              style={{
-                flex: 1,
-                padding: '10px',
-                fontSize: '16px',
-                border: '1px solid #ddd',
-                borderRadius: '4px',
-              }}
-            />
-            <button
-              type="button"
-              onClick={() => {
-                if (usdcBaseBalance) {
-                  setUsdcBridgeAmount(
-                    formatUnits(usdcBaseBalance, usdcBaseDecimals || 6)
-                  );
-                }
-              }}
-              disabled={
-                usdcBridgeLoading ||
-                !usdcBaseBalance ||
-                usdcBaseBalance === BigInt(0)
-              }
-              style={{
-                padding: '10px 16px',
-                fontSize: '14px',
-                backgroundColor: '#f0f0f0',
-                border: '1px solid #ddd',
-                borderRadius: '4px',
-                cursor: 'pointer',
-              }}
-            >
-              Max
-            </button>
-          </div>
-          {usdcBaseBalance && (
-            <div style={{ fontSize: '12px', color: '#666', marginTop: '4px' }}>
-              Available: {formatUnits(usdcBaseBalance, usdcBaseDecimals || 6)}{' '}
-              USDC
-            </div>
-          )}
-          <div
-            style={{
-              fontSize: '12px',
-              color: '#666',
-              marginTop: '8px',
-              padding: '8px',
-              backgroundColor: '#e7f3ff',
-              borderRadius: '4px',
-            }}
-          >
-            <strong>Bridge Info:</strong> This will bridge USDC from Base to
-            USDC on HyperEVM. The bridge may take a few minutes to complete.
-            You'll receive USDC on HyperEVM after the bridge completes.
-          </div>
-        </div>
-
-        <div className="actions-row">
-          <button
-            className="action-button"
-            disabled={
-              usdcBridgeLoading ||
-              isSwitchingNetwork ||
-              !usdcBaseToken ||
-              !usdcHyperevmToken ||
-              !usdcBridgeAmount ||
-              parseFloat(usdcBridgeAmount) <= 0 ||
-              (chainId === baseChainId &&
-                (!usdcBaseBalance || usdcBaseBalance === BigInt(0)))
-            }
-            onClick={executeUsdcBridge}
-          >
-            {usdcBridgeLoading
-              ? 'Bridging...'
-              : isSwitchingNetwork
-              ? 'Switching Network...'
-              : chainId !== baseChainId
-              ? 'Switch to Base & Bridge'
-              : 'Bridge USDC (Base) → USDC (HyperEVM)'}
-          </button>
-        </div>
-        {chainId !== baseChainId && !isSwitchingNetwork && (
-          <div
-            style={{
-              marginTop: '12px',
-              padding: '12px',
-              backgroundColor: '#e7f3ff',
-              borderRadius: '4px',
-              border: '1px solid #b3d9ff',
-              color: '#004085',
-            }}
-          >
-            <strong>Info:</strong> Click the bridge button to automatically
-            switch to Base network (Chain ID: {baseChainId}) and bridge your
-            USDC.
-          </div>
-        )}
-        {usdcBridgeError && (
-          <div
-            className="error-text"
-            style={{
-              marginTop: '12px',
-              color: '#dc3545',
-              padding: '12px',
-              backgroundColor: '#f8d7da',
-              borderRadius: '4px',
-              border: '1px solid #f5c6cb',
-            }}
-          >
-            <strong>Error:</strong> {usdcBridgeError}
-          </div>
-        )}
-        {usdcBridgeTxHash && (
-          <div className="tx-hash" style={{ marginTop: '12px' }}>
-            <span className="label">Bridge Tx:</span>
-            <span className="value">{usdcBridgeTxHash}</span>
-            {usdcBridgeTxChainId === baseChainId ? (
-              <a
-                href={`https://basescan.org/tx/${usdcBridgeTxHash}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                style={{ marginLeft: '8px' }}
-              >
-                View on BaseScan ↗
-              </a>
-            ) : (
-              <>
-                <a
-                  href={`https://explorer.hyperevm.com/tx/${usdcBridgeTxHash}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{ marginLeft: '8px' }}
-                >
-                  View on HyperEVM Explorer ↗
-                </a>
-                <div
-                  style={{
-                    marginTop: '8px',
-                    padding: '8px',
-                    backgroundColor: '#fff3cd',
-                    borderRadius: '4px',
-                    border: '1px solid #ffc107',
-                    color: '#856404',
-                    fontSize: '12px',
-                  }}
-                >
-                  ⚠️ Transaction executed on HyperEVM (Chain ID:{' '}
-                  {usdcBridgeTxChainId}) instead of Base (Chain ID:{' '}
-                  {baseChainId}). The network switch may not have completed in
-                  time.
-                </div>
-              </>
-            )}
-          </div>
-        )}
       </div>
 
       {/* Bridge: USDC (Arbitrum) → USDC (HyperEVM) */}

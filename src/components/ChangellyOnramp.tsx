@@ -100,7 +100,7 @@ export function ChangellyOnramp({
       const externalUserId = smartWallet.address;
 
       // Construct valid absolute URLs
-      // According to Changelly docs: https://fiat-api.changelly.com/docs/endpoints/create-order-on-ramp#usage-of-return-urls
+      // Changelly docs: https://fiat-api.changelly.com/docs/endpoints/create-order-on-ramp#usage-of-return-urls
       // URLs must be valid URL addresses (e.g., https://example.com/success)
 
       // Use environment variable if available, otherwise construct from current location
@@ -125,87 +125,15 @@ export function ChangellyOnramp({
       }
 
       // Construct full URLs - ensure paths start with /
-      const returnSuccessUrl = `${baseUrl}/success`;
-      const returnFailedUrl = `${baseUrl}/failed`;
-
-      // Validate URLs are properly formatted absolute URLs using URL constructor
-      // This ensures they're valid according to URL standards
-      let successUrlObj: URL;
-      let failedUrlObj: URL;
-
-      try {
-        successUrlObj = new URL(returnSuccessUrl);
-        failedUrlObj = new URL(returnFailedUrl);
-      } catch (urlError: any) {
-        const errorMsg = `Invalid URL format: ${urlError.message}. Success URL: ${returnSuccessUrl}, Failed URL: ${returnFailedUrl}. Please set REACT_APP_FRONTEND_URL in your .env file with a valid domain (e.g., https://example.com).`;
-        console.error('[Changelly] URL validation error:', errorMsg);
-        throw new Error(errorMsg);
-      }
-
-      // Ensure URLs have valid protocol (http or https)
-      if (!['http:', 'https:'].includes(successUrlObj.protocol)) {
-        throw new Error(
-          `Invalid protocol: ${successUrlObj.protocol}. Only http:// and https:// are supported.`
-        );
-      }
-      if (!['http:', 'https:'].includes(failedUrlObj.protocol)) {
-        throw new Error(
-          `Invalid protocol: ${failedUrlObj.protocol}. Only http:// and https:// are supported.`
-        );
-      }
-
-      // Ensure URLs have a valid hostname (not empty)
-      if (!successUrlObj.hostname || successUrlObj.hostname === '') {
-        throw new Error(
-          `Invalid hostname in returnSuccessUrl: ${returnSuccessUrl}`
-        );
-      }
-      if (!failedUrlObj.hostname || failedUrlObj.hostname === '') {
-        throw new Error(
-          `Invalid hostname in returnFailedUrl: ${returnFailedUrl}`
-        );
-      }
-
-      // Changelly requires URLs with a top-level domain (TLD) like .com, .org, etc.
-      // Examples that work: http://example.com, http://localhost.com
-      // Examples that don't work: http://localhost:3001, http://127.0.0.1
-      const hasTLD = (hostname: string): boolean => {
-        // Check if hostname has a TLD (contains a dot and has something after it)
-        // This matches patterns like: example.com, localhost.com, subdomain.example.com
-        // But not: localhost, 127.0.0.1, localhost:3001
-        const parts = hostname.split('.');
-        // Must have at least 2 parts (domain.tld) or more (subdomain.domain.tld)
-        // And the last part should be at least 2 characters (like .com, .io, etc.)
-        return parts.length >= 2 && parts[parts.length - 1].length >= 2;
-      };
-
-      if (!hasTLD(successUrlObj.hostname)) {
-        throw new Error(
-          `Invalid hostname: ${successUrlObj.hostname}. ` +
-            `Changelly requires URLs with a top-level domain (TLD) like .com, .org, etc. ` +
-            `Examples that work: http://example.com/success or http://localhost.com/success. ` +
-            `Examples that don't work: http://localhost:3001/success or http://127.0.0.1/success. ` +
-            `Please set REACT_APP_FRONTEND_URL to a URL with a TLD (e.g., http://localhost.com for development or https://yourdomain.com for production).`
-        );
-      }
-
-      if (!hasTLD(failedUrlObj.hostname)) {
-        throw new Error(
-          `Invalid hostname: ${failedUrlObj.hostname}. ` +
-            `Changelly requires URLs with a top-level domain (TLD) like .com, .org, etc. ` +
-            `Examples that work: http://example.com/failed or http://localhost.com/failed. ` +
-            `Examples that don't work: http://localhost:3001/failed or http://127.0.0.1/failed. ` +
-            `Please set REACT_APP_FRONTEND_URL to a URL with a TLD (e.g., http://localhost.com for development or https://yourdomain.com for production).`
-        );
-      }
-
-      // Log URLs for debugging
-      console.log('[Changelly] Return URLs:', {
-        returnSuccessUrl,
-        returnFailedUrl,
-        hostname: successUrlObj.hostname,
-        protocol: successUrlObj.protocol,
-      });
+      // Include provider and orderId in URL for tracking
+      // Note: MoonPay and Transak will append additional query params
+      // Wert and Banxa don't append params, so we include them here
+      const returnSuccessUrl = `${baseUrl}/success?provider=${encodeURIComponent(
+        selectedOffer.offer.providerCode
+      )}&externalOrderId=${encodeURIComponent(externalOrderId)}`;
+      const returnFailedUrl = `${baseUrl}/failed?provider=${encodeURIComponent(
+        selectedOffer.offer.providerCode
+      )}&externalOrderId=${encodeURIComponent(externalOrderId)}`;
 
       const order = await createChangellyOrder({
         externalOrderId,
@@ -300,7 +228,7 @@ export function ChangellyOnramp({
             fontWeight: 'bold',
           }}
         >
-          Country Code (ISO 3166-1 alpha-2):
+          Country Code:
         </label>
         <input
           id="changelly-country"

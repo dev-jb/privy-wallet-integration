@@ -42,11 +42,16 @@ export function OnrampSuccess() {
   const [bridgeTxHash, setBridgeTxHash] = useState<string | null>(null);
   const [usdcBalance, setUsdcBalance] = useState<string>('0');
 
-  // Get order parameters from URL (Moonpay and other providers append these)
+  // Get order parameters from URL
+  // According to Changelly docs:
+  // - MoonPay: appends transactionId and status as query params
+  // - Transak: appends additional order info as query params
+  // - Banxa/Wert: don't append params (we include provider/externalOrderId in URL)
   const orderId =
     searchParams.get('transactionId') ||
     searchParams.get('orderId') ||
-    searchParams.get('id');
+    searchParams.get('id') ||
+    searchParams.get('externalOrderId'); // Fallback for providers that don't append params
   const provider = searchParams.get('provider') || 'changelly';
 
   // Chain IDs
