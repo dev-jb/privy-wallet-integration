@@ -12,26 +12,7 @@ export function OnrampSuccess() {
   const navigate = useNavigate();
   const { authenticated } = usePrivy();
 
-  // Redirect to login if not authenticated
-  if (!authenticated) {
-    return (
-      <div
-        style={{ padding: '40px 20px', maxWidth: '600px', margin: '0 auto' }}
-      >
-        <div className="info-card">
-          <h2>Please Sign In</h2>
-          <p>You need to be signed in to complete the bridge.</p>
-          <button
-            onClick={() => navigate('/')}
-            className="action-button"
-            style={{ marginTop: '16px' }}
-          >
-            Go to Dashboard
-          </button>
-        </div>
-      </div>
-    );
-  }
+  // All hooks must be called before any conditional returns
   const { smartWallet } = useSmartWallet();
   const { getClientForChain } = useSmartWallets();
 
@@ -319,6 +300,27 @@ export function OnrampSuccess() {
     executeAutoBridge,
     refetchUsdcBaseBalance,
   ]);
+
+  // Redirect to login if not authenticated (after all hooks)
+  if (!authenticated) {
+    return (
+      <div
+        style={{ padding: '40px 20px', maxWidth: '600px', margin: '0 auto' }}
+      >
+        <div className="info-card">
+          <h2>Please Sign In</h2>
+          <p>You need to be signed in to complete the bridge.</p>
+          <button
+            onClick={() => navigate('/')}
+            className="action-button"
+            style={{ marginTop: '16px' }}
+          >
+            Go to Dashboard
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div style={{ padding: '40px 20px', maxWidth: '600px', margin: '0 auto' }}>
