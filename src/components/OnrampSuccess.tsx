@@ -4,8 +4,21 @@ import { usePrivy } from '@privy-io/react-auth';
 import { useSmartWallet } from '../hooks/useSmartWallet';
 import { useSmartWallets } from '@privy-io/react-auth/smart-wallets';
 import { useReadContract } from 'wagmi';
-import { formatUnits } from 'viem';
+import {
+  formatUnits,
+  encodeFunctionData,
+  maxUint256,
+  createPublicClient,
+  http,
+  defineChain,
+} from 'viem';
 import { fetchBridgeTransactions } from '../utils/backend';
+import {
+  decodeERC4337Error,
+  isApprovalError,
+  isPaymasterError,
+  isRetryableBridgeError,
+} from '../utils/errorHandler';
 
 export function OnrampSuccess() {
   const [searchParams] = useSearchParams();
@@ -175,6 +188,125 @@ export function OnrampSuccess() {
           throw new Error('Failed to get Base chain client');
         }
 
+        // Check allowance and add approval if needed
+        const hasApprovalTx = sourceChainTransactions.some(
+          (t: any) =>
+            t.data?.startsWith('0x095ea7b3') || t.data?.startsWith('0x7af4e1e9')
+        );
+
+        console.log('[Auto Bridge] Has approval transaction:', hasApprovalTx);
+
+        if (!hasApprovalTx) {
+          try {
+            console.log(
+              '[Auto Bridge] No approval transaction found, checking allowance...'
+            );
+            const bridgeTx =
+              sourceChainTransactions.find(
+                (t: any) =>
+                  !t.data?.startsWith('0x095ea7b3') &&
+                  !t.data?.startsWith('0x7af4e1e9')
+              ) || sourceChainTransactions[sourceChainTransactions.length - 1];
+
+            const bridgeContract = bridgeTx.to as `0x${string}`;
+
+            const baseChain = defineChain({
+              id: baseChainId,
+              name: 'Base',
+              network: 'base',
+              nativeCurrency: {
+                decimals: 18,
+                name: 'Ethereum',
+                symbol: 'ETH',
+              },
+              rpcUrls: {
+                default: {
+                  http: [
+                    'https://base-mainnet.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8',
+                  ],
+                },
+                public: {
+                  http: [
+                    'https://base-mainnet.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8',
+                  ],
+                },
+              },
+            });
+
+            const basePublicClient = createPublicClient({
+              chain: baseChain,
+              transport: http(),
+            });
+
+            const currentAllowance = await basePublicClient.readContract({
+              address: usdcBaseToken as `0x${string}`,
+              abi: [
+                {
+                  name: 'allowance',
+                  type: 'function',
+                  stateMutability: 'view',
+                  inputs: [
+                    { name: 'owner', type: 'address' },
+                    { name: 'spender', type: 'address' },
+                  ],
+                  outputs: [{ name: '', type: 'uint256' }],
+                },
+              ],
+              functionName: 'allowance',
+              args: [smartWallet.address as `0x${string}`, bridgeContract],
+            });
+
+            const allowance = currentAllowance || BigInt(0);
+            const requiredAmount = BigInt(amountWei);
+
+            console.log('[Auto Bridge] Allowance check:', {
+              bridgeContract,
+              currentAllowance: allowance.toString(),
+              requiredAmount: requiredAmount.toString(),
+              sufficient: allowance >= requiredAmount,
+            });
+
+            if (allowance < requiredAmount) {
+              console.log(
+                '[Auto Bridge] Insufficient allowance, adding approval transaction'
+              );
+              const approvalData = encodeFunctionData({
+                abi: [
+                  {
+                    name: 'approve',
+                    type: 'function',
+                    stateMutability: 'nonpayable',
+                    inputs: [
+                      { name: 'spender', type: 'address' },
+                      { name: 'amount', type: 'uint256' },
+                    ],
+                    outputs: [{ name: '', type: 'bool' }],
+                  },
+                ],
+                functionName: 'approve',
+                args: [bridgeContract, maxUint256],
+              });
+
+              sourceChainTransactions.unshift({
+                to: usdcBaseToken,
+                data: approvalData,
+                value: '0x0',
+                chainId: baseChainId,
+              });
+
+              console.log(
+                '[Auto Bridge] Approval transaction added for bridge contract:',
+                bridgeContract
+              );
+            } else {
+              console.log('[Auto Bridge] Sufficient allowance already exists');
+            }
+          } catch (error: any) {
+            console.warn('[Auto Bridge] Failed to check allowance:', error);
+            // Continue anyway - the transaction will fail with a clear error if approval is needed
+          }
+        }
+
         const calls = sourceChainTransactions.map((t: any) => {
           let valueBigInt: bigint = BigInt(0);
           if (
@@ -212,11 +344,206 @@ export function OnrampSuccess() {
           const stepTransactions = step.transactions || [];
           const stepChainId = step.fromChainId;
 
+          console.log(
+            `[Auto Bridge] Executing Step ${stepIndex + 1}/${steps.length}:`,
+            {
+              stepId: step.stepId,
+              tool: step.tool,
+              fromChainId: step.fromChainId,
+              toChainId: step.toChainId,
+              transactionCount: stepTransactions.length,
+            }
+          );
+
           const stepChainClient = await getClientForChain({ id: stepChainId });
           if (!stepChainClient) {
             throw new Error(
               `Failed to get chain client for step ${stepIndex + 1}`
             );
+          }
+
+          // Check if approval is needed for this step
+          const stepHasApprovalTx = stepTransactions.some(
+            (t: any) =>
+              t.data?.startsWith('0x095ea7b3') || // approve() selector
+              t.data?.startsWith('0x7af4e1e9') // permit() selector
+          );
+
+          console.log(
+            `[Auto Bridge] Step ${stepIndex + 1} has approval transaction:`,
+            stepHasApprovalTx
+          );
+
+          // Check allowance and add approval if needed
+          if (!stepHasApprovalTx) {
+            console.log(
+              `[Auto Bridge] Step ${
+                stepIndex + 1
+              } - No approval transaction found, checking allowance...`
+            );
+            try {
+              const contractTx =
+                stepTransactions.find(
+                  (t: any) =>
+                    !t.data?.startsWith('0x095ea7b3') &&
+                    !t.data?.startsWith('0x7af4e1e9')
+                ) || stepTransactions[stepTransactions.length - 1];
+
+              const spenderContract = contractTx.to as `0x${string}`;
+              console.log(
+                `[Auto Bridge] Step ${stepIndex + 1} spender contract:`,
+                spenderContract
+              );
+
+              // Determine which token needs approval based on the step
+              let tokenAddress: string;
+              if (stepIndex === 0 && stepChainId === baseChainId) {
+                // Step 1: Bridge on Base - approve USDC Base token
+                tokenAddress = usdcBaseToken;
+                console.log(
+                  `[Auto Bridge] Step ${
+                    stepIndex + 1
+                  } - Checking approval for USDC Base token`
+                );
+              } else {
+                // For other steps, use fromToken from step
+                tokenAddress = step.fromToken || '';
+                console.log(
+                  `[Auto Bridge] Step ${
+                    stepIndex + 1
+                  } - Checking approval for token:`,
+                  tokenAddress
+                );
+              }
+
+              if (
+                tokenAddress &&
+                tokenAddress !== '0x0000000000000000000000000000000000000000'
+              ) {
+                const stepChain = defineChain({
+                  id: stepChainId,
+                  name:
+                    stepChainId === baseChainId
+                      ? 'Base'
+                      : stepChainId === hyperevmChainId
+                      ? 'HyperEVM'
+                      : `Chain ${stepChainId}`,
+                  network: stepChainId === baseChainId ? 'base' : 'unknown',
+                  nativeCurrency: {
+                    decimals: 18,
+                    name: 'Ethereum',
+                    symbol: 'ETH',
+                  },
+                  rpcUrls: {
+                    default: {
+                      http:
+                        stepChainId === baseChainId
+                          ? [
+                              'https://base-mainnet.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8',
+                            ]
+                          : stepChainId === hyperevmChainId
+                          ? ['https://rpc.hyperliquid.xyz/evm']
+                          : [],
+                    },
+                    public: {
+                      http:
+                        stepChainId === baseChainId
+                          ? [
+                              'https://base-mainnet.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8',
+                            ]
+                          : stepChainId === hyperevmChainId
+                          ? ['https://rpc.hyperliquid.xyz/evm']
+                          : [],
+                    },
+                  },
+                });
+
+                const stepPublicClient = createPublicClient({
+                  chain: stepChain,
+                  transport: http(),
+                });
+
+                const currentAllowance = await stepPublicClient.readContract({
+                  address: tokenAddress as `0x${string}`,
+                  abi: [
+                    {
+                      name: 'allowance',
+                      type: 'function',
+                      stateMutability: 'view',
+                      inputs: [
+                        { name: 'owner', type: 'address' },
+                        { name: 'spender', type: 'address' },
+                      ],
+                      outputs: [{ name: '', type: 'uint256' }],
+                    },
+                  ],
+                  functionName: 'allowance',
+                  args: [smartWallet.address as `0x${string}`, spenderContract],
+                });
+
+                const allowance = currentAllowance || BigInt(0);
+                const requiredAmount = BigInt(amountWei);
+
+                console.log(
+                  `[Auto Bridge] Step ${stepIndex + 1} allowance check:`,
+                  {
+                    tokenAddress,
+                    spenderContract,
+                    currentAllowance: allowance.toString(),
+                    requiredAmount: requiredAmount.toString(),
+                    sufficient: allowance >= requiredAmount,
+                  }
+                );
+
+                if (allowance < requiredAmount) {
+                  console.log(
+                    `[Auto Bridge] Step ${
+                      stepIndex + 1
+                    } - Insufficient allowance, adding approval transaction...`
+                  );
+                  const approvalData = encodeFunctionData({
+                    abi: [
+                      {
+                        name: 'approve',
+                        type: 'function',
+                        stateMutability: 'nonpayable',
+                        inputs: [
+                          { name: 'spender', type: 'address' },
+                          { name: 'amount', type: 'uint256' },
+                        ],
+                        outputs: [{ name: '', type: 'bool' }],
+                      },
+                    ],
+                    functionName: 'approve',
+                    args: [spenderContract, maxUint256],
+                  });
+
+                  stepTransactions.unshift({
+                    to: tokenAddress,
+                    data: approvalData,
+                    value: '0x0',
+                    chainId: stepChainId,
+                  });
+                  console.log(
+                    `[Auto Bridge] Step ${
+                      stepIndex + 1
+                    } - Approval transaction added for token ${tokenAddress}`
+                  );
+                } else {
+                  console.log(
+                    `[Auto Bridge] Step ${stepIndex + 1} - Sufficient allowance`
+                  );
+                }
+              }
+            } catch (error: any) {
+              console.warn(
+                `[Auto Bridge] Step ${
+                  stepIndex + 1
+                } - Failed to check allowance:`,
+                error
+              );
+              // Continue anyway - the transaction will fail with a clear error if approval is needed
+            }
           }
 
           const stepCalls = stepTransactions.map((t: any) => {
@@ -261,7 +588,24 @@ export function OnrampSuccess() {
       }
     } catch (err: any) {
       console.error('[Auto Bridge Error]', err);
-      setError(err?.message || 'Failed to bridge USDC');
+      const decodedError = decodeERC4337Error(err);
+      console.log('[Auto Bridge] Decoded error:', decodedError);
+
+      let errorMessage = decodedError.userFriendlyMessage;
+
+      // Add context for specific error types
+      if (isApprovalError(err)) {
+        errorMessage +=
+          '\n\n💡 Tip: Ensure token approval completes before bridging.';
+      } else if (isPaymasterError(err)) {
+        errorMessage +=
+          '\n\n💡 Tip: Gas sponsorship failed. This may be temporary - try again.';
+      } else if (isRetryableBridgeError(err)) {
+        errorMessage +=
+          '\n\n💡 Tip: This error may be temporary. Please try again in a few moments.';
+      }
+
+      setError(errorMessage);
       setStatus('error');
     }
   }, [

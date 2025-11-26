@@ -25,6 +25,12 @@ import {
   fetchSwapTransactions,
   fetchBridgeTransactions,
 } from '../utils/backend';
+import {
+  decodeERC4337Error,
+  isApprovalError,
+  isPaymasterError,
+  isRetryableBridgeError,
+} from '../utils/errorHandler';
 
 export function Dashboard() {
   const navigate = useNavigate();
@@ -935,18 +941,24 @@ export function Dashboard() {
         (e: string) => {
           console.error('[Bridge] Bridge transaction error:', e);
 
-          // Decode common Solidity error messages for better UX
-          let userFriendlyError = e;
+          // Decode ERC-4337 errors for better UX
+          const decodedError = decodeERC4337Error(e);
+          console.log('[Bridge] Decoded error:', decodedError);
 
-          // Check for custom error selector 0x7939f424 or other common bridge errors
-          if (e.includes('0x7939f424') || e.includes('7939f424')) {
-            userFriendlyError =
-              'Bridge transaction failed. This could be due to:\n' +
-              '1. Missing token approval - The bridge may need approval to spend your USDT0\n' +
-              '2. Route expired - Please try getting a fresh bridge route\n' +
-              '3. Invalid bridge parameters - The route may no longer be valid\n\n' +
-              'Try refreshing the bridge route and ensure you have sufficient balance and approvals.';
+          let userFriendlyError = decodedError.userFriendlyMessage;
+
+          // Add specific guidance based on error type
+          if (isApprovalError(e)) {
+            userFriendlyError +=
+              '\n\n💡 Tip: Try refreshing the bridge route and ensure token approval completes successfully.';
+          } else if (isPaymasterError(e)) {
+            userFriendlyError +=
+              '\n\n💡 Tip: Gas sponsorship may have failed. The transaction might work if you try again.';
+          } else if (isRetryableBridgeError(e)) {
+            userFriendlyError +=
+              '\n\n💡 Tip: This error may be temporary. Please try again in a few moments.';
           }
+
           setBridgeError(userFriendlyError);
         }
       );
@@ -2366,32 +2378,21 @@ export function Dashboard() {
           stack: txError?.stack,
         });
 
-        let userFriendlyError = txError?.message || 'Bridge transaction failed';
+        const decodedError = decodeERC4337Error(txError);
+        console.log('[USDC Bridge] Decoded error:', decodedError);
 
-        // Check for specific error types
-        if (
-          userFriendlyError.includes('0x7939f424') ||
-          userFriendlyError.includes('7939f424') ||
-          userFriendlyError.includes('allowance') ||
-          userFriendlyError.includes('exceeds allowance')
-        ) {
-          userFriendlyError =
-            'Bridge transaction failed due to insufficient token approval.\n' +
-            'The bridge contract needs approval to spend your USDC. ' +
-            'An approval transaction was attempted but may have failed. ' +
-            'Please try again or manually approve the bridge contract.';
-        } else if (
-          userFriendlyError.includes('reverted') ||
-          userFriendlyError.includes('simulation') ||
-          userFriendlyError.includes('UserOperation reverted')
-        ) {
-          userFriendlyError =
-            'Bridge transaction failed during simulation. This could be due to:\n' +
-            '1. Insufficient balance or allowance\n' +
-            '2. Invalid transaction parameters\n' +
-            '3. Bridge route expired or invalid\n' +
-            '4. Network congestion\n\n' +
-            'Please check the console logs for more details and try again.';
+        let userFriendlyError = decodedError.userFriendlyMessage;
+
+        // Add specific guidance based on error type
+        if (isApprovalError(txError)) {
+          userFriendlyError +=
+            '\n\n💡 Tip: Try refreshing the bridge route and ensure token approval completes successfully.';
+        } else if (isPaymasterError(txError)) {
+          userFriendlyError +=
+            '\n\n💡 Tip: Gas sponsorship may have failed. The transaction might work if you try again, or you may need to pay gas fees directly.';
+        } else if (isRetryableBridgeError(txError)) {
+          userFriendlyError +=
+            '\n\n💡 Tip: This error may be temporary. Please try again in a few moments.';
         }
 
         setUsdcBridgeError(userFriendlyError);
@@ -3343,7 +3344,23 @@ export function Dashboard() {
         }, 3000);
       } catch (txError: any) {
         console.error('[USDC Arb Bridge] Bridge transaction error:', txError);
-        let userFriendlyError = txError?.message || 'Bridge transaction failed';
+        const decodedError = decodeERC4337Error(txError);
+        console.log('[USDC Arb Bridge] Decoded error:', decodedError);
+
+        let userFriendlyError = decodedError.userFriendlyMessage;
+
+        // Add specific guidance based on error type
+        if (isApprovalError(txError)) {
+          userFriendlyError +=
+            '\n\n💡 Tip: Try refreshing the bridge route and ensure token approval completes successfully.';
+        } else if (isPaymasterError(txError)) {
+          userFriendlyError +=
+            '\n\n💡 Tip: Gas sponsorship may have failed. The transaction might work if you try again, or you may need to pay gas fees directly.';
+        } else if (isRetryableBridgeError(txError)) {
+          userFriendlyError +=
+            '\n\n💡 Tip: This error may be temporary. Please try again in a few moments.';
+        }
+
         setUsdcArbBridgeError(userFriendlyError);
         setUsdcArbBridgeLoading(false);
         return;
@@ -3351,8 +3368,21 @@ export function Dashboard() {
 
       console.log('[USDC Arb Bridge] Bridge initiated successfully');
     } catch (e: any) {
-      const errorMessage = e?.message || 'USDC Arb Bridge failed';
       console.error('[USDC Arb Bridge] Error:', e);
+      const decodedError = decodeERC4337Error(e);
+      console.log('[USDC Arb Bridge] Decoded error:', decodedError);
+
+      let errorMessage = decodedError.userFriendlyMessage;
+
+      // Add context for specific error types
+      if (isApprovalError(e)) {
+        errorMessage +=
+          '\n\n💡 Tip: Ensure token approval completes before bridging.';
+      } else if (isPaymasterError(e)) {
+        errorMessage +=
+          '\n\n💡 Tip: Gas sponsorship failed. This may be temporary - try again.';
+      }
+
       setUsdcArbBridgeError(errorMessage);
     } finally {
       setUsdcArbBridgeLoading(false);
@@ -4162,7 +4192,23 @@ export function Dashboard() {
           '[USDC HyperEVM Bridge] Bridge transaction error:',
           txError
         );
-        let userFriendlyError = txError?.message || 'Bridge transaction failed';
+        const decodedError = decodeERC4337Error(txError);
+        console.log('[USDC HyperEVM Bridge] Decoded error:', decodedError);
+
+        let userFriendlyError = decodedError.userFriendlyMessage;
+
+        // Add specific guidance based on error type
+        if (isApprovalError(txError)) {
+          userFriendlyError +=
+            '\n\n💡 Tip: Try refreshing the bridge route and ensure token approval completes successfully.';
+        } else if (isPaymasterError(txError)) {
+          userFriendlyError +=
+            '\n\n💡 Tip: Gas sponsorship may have failed. The transaction might work if you try again.';
+        } else if (isRetryableBridgeError(txError)) {
+          userFriendlyError +=
+            '\n\n💡 Tip: This error may be temporary. Please try again in a few moments.';
+        }
+
         setUsdcHyperevmBridgeError(userFriendlyError);
         setUsdcHyperevmBridgeLoading(false);
         return;
@@ -4170,8 +4216,21 @@ export function Dashboard() {
 
       console.log('[USDC HyperEVM Bridge] Bridge initiated successfully');
     } catch (e: any) {
-      const errorMessage = e?.message || 'USDC HyperEVM Bridge failed';
       console.error('[USDC HyperEVM Bridge] Error:', e);
+      const decodedError = decodeERC4337Error(e);
+      console.log('[USDC HyperEVM Bridge] Decoded error:', decodedError);
+
+      let errorMessage = decodedError.userFriendlyMessage;
+
+      // Add context for specific error types
+      if (isApprovalError(e)) {
+        errorMessage +=
+          '\n\n💡 Tip: Ensure token approval completes before bridging.';
+      } else if (isPaymasterError(e)) {
+        errorMessage +=
+          '\n\n💡 Tip: Gas sponsorship failed. This may be temporary - try again.';
+      }
+
       setUsdcHyperevmBridgeError(errorMessage);
     } finally {
       setUsdcHyperevmBridgeLoading(false);
