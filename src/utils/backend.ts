@@ -115,6 +115,7 @@ export interface ChangellyOffersRequest {
   currencyTo: string; // e.g., "USDCBASE", "USDC"
   amountFrom: string; // e.g., "100"
   country: string; // e.g., "PH", "US", "FR"
+  state?: string; // Required for US: two-letter USPS code (e.g., "CA", "NY", "TX")
 }
 
 export interface ChangellyCreateOrderRequest {
@@ -166,6 +167,10 @@ export async function fetchChangellyOffers(
     amountFrom: params.amountFrom,
     country: params.country,
   });
+  // Add state if provided (required for US)
+  if (params.state) {
+    queryParams.append('state', params.state);
+  }
   const res = await fetch(
     `${BASE_URL}/api/changelly/onramp/offers?${queryParams.toString()}`,
     {

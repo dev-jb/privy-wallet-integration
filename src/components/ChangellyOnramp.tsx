@@ -23,6 +23,7 @@ export function ChangellyOnramp({
   const { smartWallet } = useSmartWallet();
   const [amount, setAmount] = useState<string>('100');
   const [country, setCountry] = useState<string>('US');
+  const [state, setState] = useState<string>(''); // USPS two-letter state code for US
   const [offers, setOffers] = useState<ChangellyOffer[]>([]);
   const [loadingOffers, setLoadingOffers] = useState(false);
   const [selectedOffer, setSelectedOffer] = useState<{
@@ -59,6 +60,7 @@ export function ChangellyOnramp({
         currencyTo,
         amountFrom: amount,
         country,
+        ...(country === 'US' && state ? { state } : {}), // Include state only for US
       });
 
       // Filter out offers with errors
@@ -143,6 +145,7 @@ export function ChangellyOnramp({
         currencyTo,
         amountFrom: amount,
         country,
+        ...(country === 'US' && state ? { state } : {}), // Include state only for US
         walletAddress: smartWallet.address,
         paymentMethod: selectedOffer.paymentMethod.method,
         returnSuccessUrl,
@@ -240,6 +243,10 @@ export function ChangellyOnramp({
             const value = e.target.value.toUpperCase();
             if (/^[A-Z]{0,2}$/.test(value)) {
               setCountry(value);
+              // Reset state when country changes (state only needed for US)
+              if (value !== 'US') {
+                setState('');
+              }
               setError(null);
               setOffers([]);
               setSelectedOffer(null);
@@ -259,6 +266,50 @@ export function ChangellyOnramp({
         </div>
       </div>
 
+      {/* State field - only show for US */}
+      {country === 'US' && (
+        <div style={{ marginBottom: '16px' }}>
+          <label
+            htmlFor="changelly-state"
+            style={{
+              display: 'block',
+              marginBottom: '8px',
+              fontWeight: 'bold',
+            }}
+          >
+            State (USPS Code) <span style={{ color: '#dc3545' }}>*</span>:
+          </label>
+          <input
+            id="changelly-state"
+            type="text"
+            maxLength={2}
+            placeholder="CA"
+            value={state}
+            onChange={(e) => {
+              const value = e.target.value.toUpperCase();
+              if (/^[A-Z]{0,2}$/.test(value)) {
+                setState(value);
+                setError(null);
+                setOffers([]);
+                setSelectedOffer(null);
+              }
+            }}
+            disabled={loadingOffers || creatingOrder}
+            style={{
+              width: '100%',
+              padding: '10px',
+              fontSize: '16px',
+              border: '1px solid #ddd',
+              borderRadius: '4px',
+            }}
+          />
+          <div style={{ fontSize: '12px', color: '#666', marginTop: '4px' }}>
+            Required for US. Examples: CA (California), NY (New York), TX
+            (Texas), FL (Florida)
+          </div>
+        </div>
+      )}
+
       <div style={{ marginBottom: '16px' }}>
         <button
           className="action-button"
@@ -269,7 +320,8 @@ export function ChangellyOnramp({
             !smartWallet?.address ||
             !amount ||
             parseFloat(amount) <= 0 ||
-            country.length !== 2
+            country.length !== 2 ||
+            (country === 'US' && state.length !== 2) // Require state for US
           }
         >
           {loadingOffers ? 'Loading Offers...' : 'Get Offers'}
