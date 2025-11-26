@@ -4364,6 +4364,7 @@ export function Dashboard() {
 
   // State for smart wallet creation
   const [walletCreationError, setWalletCreationError] = useState('');
+  const [isCreatingWallet, setIsCreatingWallet] = useState(false);
 
   // State for ERC20 transfer modal
   const [showERC20Modal, setShowERC20Modal] = useState(false);
@@ -4386,6 +4387,54 @@ export function Dashboard() {
     navigator.clipboard.writeText(text);
     // You could add a toast notification here
   };
+
+  // Manual smart wallet creation function
+  // Privy smart wallets are created automatically, but we can trigger creation
+  // by attempting to get a client for the chain
+  const handleCreateSmartWallet = useCallback(async () => {
+    if (!user) {
+      setWalletCreationError('Please log in first to create a smart wallet.');
+      return;
+    }
+
+    setIsCreatingWallet(true);
+    setWalletCreationError('');
+
+    try {
+      console.log('[Smart Wallet] Attempting to create smart wallet...');
+
+      // Try to get a client for the current chain - this will trigger wallet creation
+      const client = await getClientForChain({ id: chainId });
+
+      if (client) {
+        console.log('[Smart Wallet] Wallet client obtained successfully');
+
+        // Refresh user data to get the new wallet
+        setTimeout(() => {
+          refreshSmartWallet();
+        }, 2000);
+      } else {
+        throw new Error('Failed to get wallet client');
+      }
+    } catch (err: any) {
+      console.error('[Smart Wallet] Error creating wallet:', err);
+      const errorMessage = err?.message || 'Failed to create smart wallet';
+      setWalletCreationError(errorMessage);
+
+      // Check if it's a Buffer error
+      if (
+        errorMessage.includes('Buffer is not defined') ||
+        errorMessage.includes('Buffer')
+      ) {
+        setWalletCreationError(
+          'Buffer error detected. This is a known issue with some environments. ' +
+            'The Buffer polyfill has been added. Please try refreshing the page.'
+        );
+      }
+    } finally {
+      setIsCreatingWallet(false);
+    }
+  }, [user, getClientForChain, chainId, refreshSmartWallet]);
 
   const switchToSepolia = useCallback(async () => {
     setIsSwitchingNetwork(true);
@@ -5890,6 +5939,58 @@ export function Dashboard() {
                   Smart wallet will be created automatically when you perform
                   your first transaction
                 </p>
+                {smartWalletError && (
+                  <div
+                    style={{
+                      marginTop: '12px',
+                      padding: '12px',
+                      backgroundColor: '#f8d7da',
+                      borderRadius: '4px',
+                      border: '1px solid #f5c6cb',
+                      color: '#721c24',
+                    }}
+                  >
+                    <strong>Error:</strong> {smartWalletError}
+                  </div>
+                )}
+                {walletCreationError && (
+                  <div
+                    style={{
+                      marginTop: '12px',
+                      padding: '12px',
+                      backgroundColor: '#f8d7da',
+                      borderRadius: '4px',
+                      border: '1px solid #f5c6cb',
+                      color: '#721c24',
+                    }}
+                  >
+                    <strong>Creation Error:</strong> {walletCreationError}
+                  </div>
+                )}
+                <button
+                  onClick={handleCreateSmartWallet}
+                  disabled={isCreatingWallet || !user}
+                  className="action-button"
+                  style={{
+                    marginTop: '16px',
+                    backgroundColor: isCreatingWallet ? '#6c757d' : '#007bff',
+                  }}
+                >
+                  {isCreatingWallet
+                    ? 'Creating Smart Wallet...'
+                    : 'Create Smart Wallet Manually'}
+                </button>
+                {!user && (
+                  <p
+                    style={{
+                      fontSize: '12px',
+                      color: '#666',
+                      marginTop: '8px',
+                    }}
+                  >
+                    Please log in first to create a smart wallet
+                  </p>
+                )}
               </div>
             )}
           </div>

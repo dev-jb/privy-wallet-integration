@@ -4,6 +4,14 @@ import './index.css';
 import App from './App';
 import reportWebVitals from './reportWebVitals';
 
+// Polyfill Buffer for browser environments (fixes viem/Privy Buffer errors)
+if (typeof window !== 'undefined' && typeof window.Buffer === 'undefined') {
+  // @ts-ignore
+  window.Buffer = require('buffer').Buffer;
+  // @ts-ignore
+  global.Buffer = require('buffer').Buffer;
+}
+
 const root = ReactDOM.createRoot(
   document.getElementById('root') as HTMLElement
 );

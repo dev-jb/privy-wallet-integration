@@ -16,6 +16,7 @@
     "@types/node": "^16.18.126",
     "@types/react": "^19.1.12",
     "@types/react-dom": "^19.1.9",
+    "buffer": "^6.0.3",
     "permissionless": "^0.2.57",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
