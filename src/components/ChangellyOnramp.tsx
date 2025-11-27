@@ -143,6 +143,13 @@ export function ChangellyOnramp({
         selectedOffer.offer.providerCode
       )}&externalOrderId=${encodeURIComponent(externalOrderId)}`;
 
+      // Construct callback URL for webhooks
+      // Backend will receive webhooks from Changelly and store order status
+      const backendUrl = process.env.REACT_APP_BACKEND_URL;
+      const callbackUrl = backendUrl
+        ? `${backendUrl}/api/changelly/webhook`
+        : undefined;
+
       const order = await createChangellyOrder({
         externalOrderId,
         externalUserId,
@@ -156,6 +163,7 @@ export function ChangellyOnramp({
         paymentMethod: selectedOffer.paymentMethod.method,
         returnSuccessUrl,
         returnFailedUrl,
+        ...(callbackUrl ? { callbackUrl } : {}), // Include callback URL if backend URL is configured
       });
 
       // For Wert: Open in popup modal with polling

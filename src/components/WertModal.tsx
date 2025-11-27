@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getChangellyOrderStatus } from '../utils/backend';
+import {
+  getChangellyOrderStatus,
+  // simulateChangellyWebhook, // Commented out for now
+} from '../utils/backend';
 
 interface WertModalProps {
   isOpen: boolean;
@@ -26,6 +29,8 @@ export function WertModal({
   >('opening');
   const [error, setError] = useState<string | null>(null);
   const pollingIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const popupClosedTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const [popupClosed, setPopupClosed] = useState(false);
 
   // Open popup when modal opens
   useEffect(() => {
@@ -50,30 +55,51 @@ export function WertModal({
     setStatus('waiting');
 
     // Check if popup was closed manually
+    // Don't show error immediately - continue polling in case payment was completed
     const checkPopupClosed = setInterval(() => {
-      if (popup.closed) {
-        clearInterval(checkPopupClosed);
-        if (pollingIntervalRef.current) {
-          clearInterval(pollingIntervalRef.current);
-          pollingIntervalRef.current = null;
+      if (popup.closed && !popupClosed) {
+        setPopupClosed(true);
+        console.log(
+          '[Wert Modal] Popup window was closed, continuing to poll for status...'
+        );
+
+        // Set a timeout to show error only if status doesn't change after 30 seconds
+        if (popupClosedTimeoutRef.current) {
+          clearTimeout(popupClosedTimeoutRef.current);
         }
-        if (status !== 'success' && status !== 'error') {
-          setStatus('error');
-          setError(
-            'Payment window was closed. If you completed payment, please wait a moment.'
-          );
-        }
+
+        popupClosedTimeoutRef.current = setTimeout(() => {
+          // Only show error if we're still waiting/processing and haven't succeeded
+          if (status !== 'success' && status !== 'error') {
+            console.log(
+              '[Wert Modal] No status update after popup closed, showing error'
+            );
+            setStatus('error');
+            setError(
+              'Payment window was closed. If you completed payment, please wait a moment or check your order status.'
+            );
+            // Stop polling after showing error
+            if (pollingIntervalRef.current) {
+              clearInterval(pollingIntervalRef.current);
+              pollingIntervalRef.current = null;
+            }
+          }
+        }, 30000); // Wait 30 seconds before showing error
       }
     }, 1000);
 
     return () => {
       clearInterval(checkPopupClosed);
+      if (popupClosedTimeoutRef.current) {
+        clearTimeout(popupClosedTimeoutRef.current);
+        popupClosedTimeoutRef.current = null;
+      }
       if (pollingIntervalRef.current) {
         clearInterval(pollingIntervalRef.current);
         pollingIntervalRef.current = null;
       }
     };
-  }, [isOpen, redirectUrl]);
+  }, [isOpen, redirectUrl, popupClosed, status]);
 
   // Poll order status
   useEffect(() => {
@@ -90,14 +116,18 @@ export function WertModal({
         console.log('[Wert Modal] Order status:', orderStatus);
 
         // Check if order is completed
-        if (
-          orderStatus.status === 'finished' ||
-          orderStatus.status === 'processing'
-        ) {
+        // Changelly webhook statuses: 'created', 'pending', 'hold', 'refunded', 'expired', 'failed', 'complete'
+        if (orderStatus.status === 'complete') {
           console.log(
             '[Wert Modal] Order completed, closing popup and redirecting'
           );
           setStatus('success');
+
+          // Clear any pending error timeout
+          if (popupClosedTimeoutRef.current) {
+            clearTimeout(popupClosedTimeoutRef.current);
+            popupClosedTimeoutRef.current = null;
+          }
 
           // Close popup
           if (popupRef.current && !popupRef.current.closed) {
@@ -116,7 +146,8 @@ export function WertModal({
           }, 1000);
         } else if (
           orderStatus.status === 'failed' ||
-          orderStatus.status === 'cancelled'
+          orderStatus.status === 'expired' ||
+          orderStatus.status === 'refunded'
         ) {
           setStatus('error');
           setError(
@@ -134,8 +165,12 @@ export function WertModal({
             clearInterval(pollingIntervalRef.current);
             pollingIntervalRef.current = null;
           }
-        } else if (orderStatus.status === 'pending') {
-          // Order is pending payment - update status to processing
+        } else if (
+          orderStatus.status === 'pending' ||
+          orderStatus.status === 'hold' ||
+          orderStatus.status === 'created'
+        ) {
+          // Order is pending payment or on hold - update status to processing
           setStatus((prevStatus) => {
             if (prevStatus === 'waiting') return 'processing';
             return prevStatus;
@@ -184,6 +219,12 @@ export function WertModal({
   };
 
   const handleClose = () => {
+    // Clear timeout
+    if (popupClosedTimeoutRef.current) {
+      clearTimeout(popupClosedTimeoutRef.current);
+      popupClosedTimeoutRef.current = null;
+    }
+
     // Stop polling
     if (pollingIntervalRef.current) {
       clearInterval(pollingIntervalRef.current);
@@ -410,38 +451,96 @@ export function WertModal({
           {status === 'waiting' || status === 'processing' ? (
             <div>
               <p style={{ marginBottom: '8px' }}>
-                Don't close this window. Complete your payment in the popup.
+                {popupClosed
+                  ? 'Payment window was closed. Checking payment status...'
+                  : "Don't close this window. Complete your payment in the popup."}
               </p>
-              <button
-                onClick={() => {
-                  if (popupRef.current && !popupRef.current.closed) {
-                    popupRef.current.focus();
-                  } else {
-                    // Reopen popup if it was closed
-                    const popup = window.open(
-                      redirectUrl,
-                      'wert-payment',
-                      'width=600,height=700,scrollbars=yes,resizable=yes'
-                    );
-                    if (popup) {
-                      popupRef.current = popup;
-                    }
-                  }
-                }}
+              {popupClosed && (
+                <p
+                  style={{
+                    marginTop: '4px',
+                    fontSize: '11px',
+                    color: '#999',
+                    fontStyle: 'italic',
+                  }}
+                >
+                  If you completed payment, we'll detect it automatically.
+                </p>
+              )}
+              <div
                 style={{
-                  background: '#007bff',
-                  color: '#fff',
-                  border: 'none',
-                  padding: '8px 16px',
-                  borderRadius: '4px',
-                  cursor: 'pointer',
-                  fontSize: '14px',
+                  display: 'flex',
+                  gap: '8px',
+                  justifyContent: 'center',
+                  flexWrap: 'wrap',
                 }}
               >
-                {popupRef.current && !popupRef.current.closed
-                  ? 'Focus Payment Window'
-                  : 'Open Payment Window'}
-              </button>
+                <button
+                  onClick={() => {
+                    if (popupRef.current && !popupRef.current.closed) {
+                      popupRef.current.focus();
+                    } else {
+                      // Reopen popup if it was closed
+                      const popup = window.open(
+                        redirectUrl,
+                        'wert-payment',
+                        'width=600,height=700,scrollbars=yes,resizable=yes'
+                      );
+                      if (popup) {
+                        popupRef.current = popup;
+                      }
+                    }
+                  }}
+                  style={{
+                    background: '#007bff',
+                    color: '#fff',
+                    border: 'none',
+                    padding: '8px 16px',
+                    borderRadius: '4px',
+                    cursor: 'pointer',
+                    fontSize: '14px',
+                  }}
+                >
+                  {popupRef.current && !popupRef.current.closed
+                    ? 'Focus Payment Window'
+                    : 'Open Payment Window'}
+                </button>
+                {/* Test button - commented out for now */}
+                {/* {process.env.NODE_ENV === 'development' && (
+                  <button
+                    onClick={async () => {
+                      try {
+                        console.log(
+                          '[Test] Simulating webhook for order:',
+                          orderId
+                        );
+                        await simulateChangellyWebhook(orderId, 'complete');
+                        console.log('[Test] Webhook simulated successfully');
+                      } catch (error) {
+                        console.error(
+                          '[Test] Failed to simulate webhook:',
+                          error
+                        );
+                        alert(
+                          'Failed to simulate webhook. Check console for details.'
+                        );
+                      }
+                    }}
+                    style={{
+                      background: '#28a745',
+                      color: '#fff',
+                      border: 'none',
+                      padding: '8px 16px',
+                      borderRadius: '4px',
+                      cursor: 'pointer',
+                      fontSize: '14px',
+                    }}
+                    title="Simulate webhook to test without real payment"
+                  >
+                    🧪 Simulate Payment Complete
+                  </button>
+                )} */}
+              </div>
             </div>
           ) : status === 'error' ? (
             <div>

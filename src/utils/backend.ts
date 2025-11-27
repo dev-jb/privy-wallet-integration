@@ -131,6 +131,7 @@ export interface ChangellyCreateOrderRequest {
   paymentMethod: string;
   returnSuccessUrl: string;
   returnFailedUrl: string;
+  callbackUrl?: string; // Webhook callback URL for status updates
 }
 
 export interface ChangellyCreateOrderResponse {
@@ -206,7 +207,14 @@ export async function createChangellyOrder(
 export interface ChangellyOrderStatus {
   orderId: string;
   externalOrderId: string;
-  status: 'pending' | 'processing' | 'finished' | 'failed' | 'cancelled';
+  status:
+    | 'created'
+    | 'pending'
+    | 'hold'
+    | 'refunded'
+    | 'expired'
+    | 'failed'
+    | 'complete'; // Changelly uses 'complete' not 'finished'
   providerCode: string;
   currencyFrom: string;
   currencyTo: string;
@@ -222,14 +230,47 @@ export async function getChangellyOrderStatus(
   orderId: string
 ): Promise<ChangellyOrderStatus> {
   if (!BASE_URL) throw new Error('Missing REACT_APP_BACKEND_URL');
-  const res = await fetch(`${BASE_URL}/api/changelly/orders/${orderId}`, {
-    method: 'GET',
-    headers: { 'Content-Type': 'application/json' },
-  });
+  const res = await fetch(
+    `${BASE_URL}/api/changelly/orders/${orderId}/status`,
+    {
+      method: 'GET',
+      headers: { 'Content-Type': 'application/json' },
+    }
+  );
   if (!res.ok) {
     const text = await res.text();
     throw new Error(`Changelly order status error: ${res.status} ${text}`);
   }
   const json = (await res.json()) as ChangellyOrderStatus;
   return json;
+}
+
+// Test endpoint to simulate webhook (for development/testing only)
+// This allows testing the webhook flow without real payments
+export async function simulateChangellyWebhook(
+  orderId: string,
+  status: 'pending' | 'complete' | 'failed' | 'hold' = 'complete'
+): Promise<void> {
+  if (!BASE_URL) throw new Error('Missing REACT_APP_BACKEND_URL');
+  const res = await fetch(`${BASE_URL}/api/changelly/webhook/test`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      orderId,
+      status,
+      // Include other required fields for testing
+      externalOrderId: `test_${orderId}`,
+      providerCode: 'wert',
+      currencyFrom: 'USD',
+      currencyTo: 'USDCBASE',
+      amountFrom: '100',
+      walletAddress: '0x0000000000000000000000000000000000000000',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Simulate webhook error: ${res.status} ${text}`);
+  }
 }
