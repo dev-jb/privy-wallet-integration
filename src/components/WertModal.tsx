@@ -30,7 +30,9 @@ export function WertModal({
   const [error, setError] = useState<string | null>(null);
   const pollingIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const popupClosedTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const pollingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const [popupClosed, setPopupClosed] = useState(false);
+  const pollingStartTimeRef = useRef<number | null>(null);
 
   // Open popup when modal opens
   useEffect(() => {
@@ -98,18 +100,63 @@ export function WertModal({
         clearInterval(pollingIntervalRef.current);
         pollingIntervalRef.current = null;
       }
+      if (pollingTimeoutRef.current) {
+        clearTimeout(pollingTimeoutRef.current);
+        pollingTimeoutRef.current = null;
+      }
+      pollingStartTimeRef.current = null;
     };
-  }, [isOpen, redirectUrl, popupClosed, status]);
+  }, [isOpen, redirectUrl, popupClosed]); // Removed 'status' from dependencies
 
   // Poll order status
   useEffect(() => {
-    if (!isOpen || status === 'success' || status === 'error') return;
+    if (!isOpen || status === 'success' || status === 'error') {
+      // Stop polling if modal is closed or in final state
+      if (pollingIntervalRef.current) {
+        clearInterval(pollingIntervalRef.current);
+        pollingIntervalRef.current = null;
+      }
+      if (pollingTimeoutRef.current) {
+        clearTimeout(pollingTimeoutRef.current);
+        pollingTimeoutRef.current = null;
+      }
+      pollingStartTimeRef.current = null;
+      return;
+    }
+
     if (!orderId) {
       console.warn('[Wert Modal] No orderId provided for polling');
       return;
     }
 
+    // Record polling start time
+    if (!pollingStartTimeRef.current) {
+      pollingStartTimeRef.current = Date.now();
+    }
+
     const pollOrderStatus = async () => {
+      // Check if we've been polling for too long (15 minutes max)
+      const maxPollingDuration = 15 * 60 * 1000; // 15 minutes
+      if (
+        pollingStartTimeRef.current &&
+        Date.now() - pollingStartTimeRef.current > maxPollingDuration
+      ) {
+        console.warn('[Wert Modal] Polling timeout reached, stopping');
+        setStatus('error');
+        setError(
+          'Payment timeout. If you completed payment, please check your order status manually.'
+        );
+        if (pollingIntervalRef.current) {
+          clearInterval(pollingIntervalRef.current);
+          pollingIntervalRef.current = null;
+        }
+        if (pollingTimeoutRef.current) {
+          clearTimeout(pollingTimeoutRef.current);
+          pollingTimeoutRef.current = null;
+        }
+        return;
+      }
+
       try {
         console.log('[Wert Modal] Polling order status:', orderId);
         const orderStatus = await getChangellyOrderStatus(orderId);
@@ -139,6 +186,11 @@ export function WertModal({
             clearInterval(pollingIntervalRef.current);
             pollingIntervalRef.current = null;
           }
+          if (pollingTimeoutRef.current) {
+            clearTimeout(pollingTimeoutRef.current);
+            pollingTimeoutRef.current = null;
+          }
+          pollingStartTimeRef.current = null;
 
           // Small delay before redirect to show success message
           setTimeout(() => {
@@ -165,6 +217,11 @@ export function WertModal({
             clearInterval(pollingIntervalRef.current);
             pollingIntervalRef.current = null;
           }
+          if (pollingTimeoutRef.current) {
+            clearTimeout(pollingTimeoutRef.current);
+            pollingTimeoutRef.current = null;
+          }
+          pollingStartTimeRef.current = null;
         } else if (
           orderStatus.status === 'pending' ||
           orderStatus.status === 'hold' ||
@@ -192,8 +249,13 @@ export function WertModal({
         clearInterval(pollingIntervalRef.current);
         pollingIntervalRef.current = null;
       }
+      if (pollingTimeoutRef.current) {
+        clearTimeout(pollingTimeoutRef.current);
+        pollingTimeoutRef.current = null;
+      }
+      pollingStartTimeRef.current = null;
     };
-  }, [isOpen, orderId, status]);
+  }, [isOpen, orderId]); // Removed 'status' from dependencies to prevent re-triggering
 
   const handleTransactionComplete = () => {
     // Stop polling
@@ -201,6 +263,11 @@ export function WertModal({
       clearInterval(pollingIntervalRef.current);
       pollingIntervalRef.current = null;
     }
+    if (pollingTimeoutRef.current) {
+      clearTimeout(pollingTimeoutRef.current);
+      pollingTimeoutRef.current = null;
+    }
+    pollingStartTimeRef.current = null;
 
     // Close popup if still open
     if (popupRef.current && !popupRef.current.closed) {
@@ -230,6 +297,11 @@ export function WertModal({
       clearInterval(pollingIntervalRef.current);
       pollingIntervalRef.current = null;
     }
+    if (pollingTimeoutRef.current) {
+      clearTimeout(pollingTimeoutRef.current);
+      pollingTimeoutRef.current = null;
+    }
+    pollingStartTimeRef.current = null;
 
     // Close popup if still open
     if (popupRef.current && !popupRef.current.closed) {
