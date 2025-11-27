@@ -274,3 +274,75 @@ export async function simulateChangellyWebhook(
     throw new Error(`Simulate webhook error: ${res.status} ${text}`);
   }
 }
+
+// Changelly Off-Ramp API Types
+export interface ChangellyOfframpOffersRequest {
+  currencyFrom: string; // e.g., "USDCBASE", "USDC"
+  currencyTo: string; // e.g., "USD", "EUR"
+  amountFrom: string; // e.g., "100"
+  country: string; // e.g., "PH", "US", "FR"
+  state?: string; // Required for US: two-letter USPS code (e.g., "CA", "NY", "TX")
+}
+
+export interface ChangellyCreateOfframpOrderRequest {
+  externalOrderId: string;
+  externalUserId: string;
+  providerCode: string;
+  currencyFrom: string;
+  currencyTo: string;
+  amountFrom: string;
+  country: string;
+  state?: string;
+  walletAddress: string;
+  refundAddress: string; // Address to refund to if order fails
+  paymentMethod: string;
+  returnSuccessUrl: string;
+  returnFailedUrl: string;
+  callbackUrl?: string; // Webhook callback URL for status updates
+}
+
+export async function fetchChangellyOfframpOffers(
+  params: ChangellyOfframpOffersRequest
+): Promise<ChangellyOffer[]> {
+  if (!BASE_URL) throw new Error('Missing REACT_APP_BACKEND_URL');
+  const queryParams = new URLSearchParams({
+    currencyFrom: params.currencyFrom,
+    currencyTo: params.currencyTo,
+    amountFrom: params.amountFrom,
+    country: params.country,
+  });
+  // Add state if provided (required for US)
+  if (params.state) {
+    queryParams.append('state', params.state);
+  }
+  const res = await fetch(
+    `${BASE_URL}/api/changelly/offramp/offers?${queryParams.toString()}`,
+    {
+      method: 'GET',
+      headers: { 'Content-Type': 'application/json' },
+    }
+  );
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Changelly offramp offers error: ${res.status} ${text}`);
+  }
+  const json = (await res.json()) as ChangellyOffer[];
+  return json;
+}
+
+export async function createChangellyOfframpOrder(
+  payload: ChangellyCreateOfframpOrderRequest
+): Promise<ChangellyCreateOrderResponse> {
+  if (!BASE_URL) throw new Error('Missing REACT_APP_BACKEND_URL');
+  const res = await fetch(`${BASE_URL}/api/changelly/offramp/orders`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Changelly offramp order error: ${res.status} ${text}`);
+  }
+  const json = (await res.json()) as ChangellyCreateOrderResponse;
+  return json;
+}

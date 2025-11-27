@@ -4938,6 +4938,17 @@ export function Dashboard() {
           >
             Onramp
           </button>
+          <button
+            onClick={() => navigate('/offramp')}
+            className="action-button"
+            style={{
+              marginRight: '12px',
+              backgroundColor: '#10b981',
+              border: '1px solid #10b981',
+            }}
+          >
+            Offramp
+          </button>
           <button onClick={logout} className="logout-button">
             Logout
           </button>

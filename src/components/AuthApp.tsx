@@ -3,6 +3,7 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { Dashboard } from './Dashboard';
 import { OnrampSuccess } from './OnrampSuccess';
 import { OnrampPage } from './OnrampPage';
+import { OfframpPage } from './OfframpPage';
 
 export function AuthApp() {
   const { ready, authenticated, login } = usePrivy();
@@ -39,6 +40,7 @@ export function AuthApp() {
     <Routes>
       <Route path="/" element={<Dashboard />} />
       <Route path="/onramp" element={<OnrampPage />} />
+      <Route path="/offramp" element={<OfframpPage />} />
       <Route path="/success" element={<OnrampSuccess />} />
       <Route path="/failed" element={<Navigate to="/" replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
