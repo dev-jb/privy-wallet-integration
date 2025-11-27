@@ -41,11 +41,12 @@ export function OnrampSuccess() {
   // - MoonPay: appends transactionId and status as query params
   // - Transak: appends additional order info as query params
   // - Banxa/Wert: don't append params (we include provider/externalOrderId in URL)
+  // - Wert: Now uses modal, so params come from modal redirect
   const orderId =
     searchParams.get('transactionId') ||
     searchParams.get('orderId') ||
     searchParams.get('id') ||
-    searchParams.get('externalOrderId'); // Fallback for providers that don't append params
+    searchParams.get('externalOrderId');
   const provider = searchParams.get('provider') || 'changelly';
 
   // Chain IDs
@@ -665,6 +666,9 @@ export function OnrampSuccess() {
       </div>
     );
   }
+
+  // Check if this is a Wert order
+  const isWertProvider = provider.toLowerCase() === 'wert';
 
   return (
     <div style={{ padding: '40px 20px', maxWidth: '600px', margin: '0 auto' }}>

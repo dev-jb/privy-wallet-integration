@@ -202,3 +202,34 @@ export async function createChangellyOrder(
   const json = (await res.json()) as ChangellyCreateOrderResponse;
   return json;
 }
+
+export interface ChangellyOrderStatus {
+  orderId: string;
+  externalOrderId: string;
+  status: 'pending' | 'processing' | 'finished' | 'failed' | 'cancelled';
+  providerCode: string;
+  currencyFrom: string;
+  currencyTo: string;
+  amountFrom: string;
+  amountTo?: string;
+  walletAddress: string;
+  createdAt: string;
+  updatedAt?: string;
+  errorMessage?: string;
+}
+
+export async function getChangellyOrderStatus(
+  orderId: string
+): Promise<ChangellyOrderStatus> {
+  if (!BASE_URL) throw new Error('Missing REACT_APP_BACKEND_URL');
+  const res = await fetch(`${BASE_URL}/api/changelly/orders/${orderId}`, {
+    method: 'GET',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Changelly order status error: ${res.status} ${text}`);
+  }
+  const json = (await res.json()) as ChangellyOrderStatus;
+  return json;
+}

@@ -6,6 +6,7 @@ import {
   ChangellyOffer,
   ChangellyPaymentMethodOffer,
 } from '../utils/backend';
+import { WertModal } from './WertModal';
 
 interface ChangellyOnrampProps {
   currencyFrom?: string; // Default: "USD"
@@ -32,6 +33,11 @@ export function ChangellyOnramp({
   } | null>(null);
   const [creatingOrder, setCreatingOrder] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Wert modal state
+  const [wertModalOpen, setWertModalOpen] = useState(false);
+  const [wertRedirectUrl, setWertRedirectUrl] = useState<string>('');
+  const [wertExternalOrderId, setWertExternalOrderId] = useState<string>('');
+  const [wertChangellyOrderId, setWertChangellyOrderId] = useState<string>('');
 
   const handleFetchOffers = async () => {
     if (!smartWallet?.address) {
@@ -152,7 +158,18 @@ export function ChangellyOnramp({
         returnFailedUrl,
       });
 
-      // Redirect to Changelly payment page
+      // For Wert: Open in popup modal with polling
+      if (selectedOffer.offer.providerCode.toLowerCase() === 'wert') {
+        setWertRedirectUrl(order.redirectUrl);
+        setWertExternalOrderId(externalOrderId);
+        setWertChangellyOrderId(order.orderId); // Store Changelly orderId for polling
+        setWertModalOpen(true);
+        setCreatingOrder(false);
+        // Don't redirect, let modal handle popup and polling
+        return;
+      }
+
+      // For other providers: Redirect normally
       window.location.href = order.redirectUrl;
       onSuccess?.();
     } catch (err: any) {
@@ -478,6 +495,23 @@ export function ChangellyOnramp({
             </div>
           )}
         </div>
+      )}
+
+      {/* Wert Modal */}
+      {wertModalOpen && (
+        <WertModal
+          isOpen={wertModalOpen}
+          onClose={() => {
+            setWertModalOpen(false);
+            setWertRedirectUrl('');
+            setWertExternalOrderId('');
+            setWertChangellyOrderId('');
+          }}
+          redirectUrl={wertRedirectUrl}
+          externalOrderId={wertExternalOrderId}
+          orderId={wertChangellyOrderId}
+          provider={selectedOffer?.offer.providerCode || 'wert'}
+        />
       )}
     </div>
   );
