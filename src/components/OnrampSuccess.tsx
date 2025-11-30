@@ -170,11 +170,10 @@ export function OnrampSuccess() {
         slippage: Number(process.env.REACT_APP_LIFI_SLIPPAGE || '0.005'),
       });
 
-      // Process steps sequentially (similar to Dashboard bridge logic)
+      // Process steps sequentially
       const steps = (backendResponse as any).steps || [];
 
       if (steps.length === 0) {
-        // Fallback to flat transactions array
         const sourceChainTransactions = backendResponse.transactions.filter(
           (t: any) => !t.chainId || t.chainId === baseChainId
         );

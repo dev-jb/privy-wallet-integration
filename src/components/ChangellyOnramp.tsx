@@ -102,6 +102,7 @@ export function ChangellyOnramp({
     setError(null);
 
     try {
+      // Custom external order ID for tracking
       const externalOrderId = `order_${Date.now()}_${Math.random()
         .toString(36)
         .substring(7)}`;
@@ -115,22 +116,16 @@ export function ChangellyOnramp({
       let baseUrl = process.env.REACT_APP_FRONTEND_URL;
 
       if (!baseUrl) {
-        // Construct from current location
-        baseUrl = `${window.location.protocol}//${window.location.host}`;
+        // baseUrl = `${window.location.protocol}//${window.location.host}`;
+        const err = 'REACT_APP_FRONTEND_URL not present ';
+        setError(err);
+        onError?.(err);
+        return;
       }
 
       // Ensure baseUrl is a valid URL with protocol
       // Remove any trailing slashes
       baseUrl = baseUrl.replace(/\/+$/, '');
-
-      // Ensure protocol is present
-      if (!baseUrl.match(/^https?:\/\//)) {
-        // If no protocol, use current protocol
-        baseUrl = `${window.location.protocol}//${baseUrl.replace(
-          /^\/\//,
-          ''
-        )}`;
-      }
 
       // Construct full URLs - ensure paths start with /
       // Include provider and orderId in URL for tracking
@@ -192,13 +187,7 @@ export function ChangellyOnramp({
       ) {
         errorMessage +=
           '\n\n' +
-          'Changelly requires URLs with a top-level domain (TLD) like .com, .org, etc. ' +
-          'Examples that work: http://example.com, http://localhost.com ' +
-          "Examples that don't work: http://localhost:3001, http://127.0.0.1 " +
-          '\n\n' +
-          'Please set REACT_APP_FRONTEND_URL in your .env file to a URL with a TLD. ' +
-          'For development: REACT_APP_FRONTEND_URL=http://localhost.com ' +
-          'For production: REACT_APP_FRONTEND_URL=https://yourdomain.com';
+          'Invalid return URLs. Please set REACT_APP_FRONTEND_URL in your .env file to a valid URL.';
       }
 
       setError(errorMessage);

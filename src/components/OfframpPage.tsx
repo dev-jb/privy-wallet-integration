@@ -364,48 +364,272 @@ export function OfframpPage() {
         attempts++;
       }
     } else {
-      // Multi-step bridge - execute first step
-      const step = steps[0];
-      const stepTransactions = step.transactions || [];
-      const stepChainId = step.fromChainId;
+      // Multi-step bridge - execute all steps with proper approval handling
+      for (let stepIndex = 0; stepIndex < steps.length; stepIndex++) {
+        const step = steps[stepIndex];
+        const stepTransactions = step.transactions || [];
+        const stepChainId = step.fromChainId;
 
-      const stepChainClient = await getClientForChain({ id: stepChainId });
-      if (!stepChainClient) {
-        throw new Error('Failed to get chain client');
-      }
+        console.log(
+          `[Bridge] Executing Step ${stepIndex + 1}/${steps.length}:`,
+          {
+            stepId: step.stepId,
+            tool: step.tool,
+            fromChainId: step.fromChainId,
+            toChainId: step.toChainId,
+            transactionCount: stepTransactions.length,
+          }
+        );
 
-      const stepCalls = stepTransactions.map((t: any) => {
-        let valueBigInt: bigint = BigInt(0);
-        if (
-          t.value &&
-          typeof t.value === 'string' &&
-          t.value.startsWith('0x')
-        ) {
-          const hexValue = t.value.toLowerCase();
-          if (hexValue !== '0x0' && hexValue !== '0x') {
-            valueBigInt = BigInt(hexValue);
+        const stepChainClient = await getClientForChain({ id: stepChainId });
+        if (!stepChainClient) {
+          throw new Error(
+            `Failed to get chain client for step ${stepIndex + 1}`
+          );
+        }
+
+        // Check if approval is needed for this step
+        const stepHasApprovalTx = stepTransactions.some(
+          (t: any) =>
+            t.data?.startsWith('0x095ea7b3') || // approve() selector
+            t.data?.startsWith('0x7af4e1e9') // permit() selector
+        );
+
+        console.log(
+          `[Bridge] Step ${stepIndex + 1} has approval transaction:`,
+          stepHasApprovalTx
+        );
+
+        // Check allowance and add approval if needed
+        if (!stepHasApprovalTx) {
+          console.log(
+            `[Bridge] Step ${
+              stepIndex + 1
+            } - No approval transaction found, checking allowance...`
+          );
+          try {
+            // Find the contract address that needs approval
+            const contractTx =
+              stepTransactions.find(
+                (t: any) =>
+                  !t.data?.startsWith('0x095ea7b3') &&
+                  !t.data?.startsWith('0x7af4e1e9')
+              ) || stepTransactions[stepTransactions.length - 1];
+
+            const spenderContract = contractTx.to as `0x${string}`;
+            console.log(
+              `[Bridge] Step ${stepIndex + 1} spender contract:`,
+              spenderContract
+            );
+
+            // Determine which token needs approval based on the step
+            let tokenAddress: string;
+            if (stepIndex === 0 && stepChainId === hyperevmChainId) {
+              // Step 1: Bridge on HyperEVM - approve USDC HyperEVM token
+              tokenAddress = usdcHyperevmToken;
+              console.log(
+                `[Bridge] Step ${
+                  stepIndex + 1
+                } - Checking approval for USDC HyperEVM token`
+              );
+            } else {
+              // For other steps, use fromToken from step
+              tokenAddress = step.fromToken || '';
+              console.log(
+                `[Bridge] Step ${
+                  stepIndex + 1
+                } - Checking approval for token:`,
+                tokenAddress
+              );
+            }
+
+            if (
+              tokenAddress &&
+              tokenAddress !== '0x0000000000000000000000000000000000000000'
+            ) {
+              // Create a public client for this step's chain
+              const stepChain = defineChain({
+                id: stepChainId,
+                name:
+                  stepChainId === baseChainId
+                    ? 'Base'
+                    : stepChainId === hyperevmChainId
+                    ? 'HyperEVM'
+                    : `Chain ${stepChainId}`,
+                network: stepChainId === baseChainId ? 'base' : 'unknown',
+                nativeCurrency: {
+                  decimals: 18,
+                  name: 'Ethereum',
+                  symbol: 'ETH',
+                },
+                rpcUrls: {
+                  default: {
+                    http:
+                      stepChainId === baseChainId
+                        ? [
+                            'https://base-mainnet.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8',
+                          ]
+                        : stepChainId === hyperevmChainId
+                        ? ['https://rpc.hyperliquid.xyz/evm']
+                        : [],
+                  },
+                  public: {
+                    http:
+                      stepChainId === baseChainId
+                        ? [
+                            'https://base-mainnet.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8',
+                          ]
+                        : stepChainId === hyperevmChainId
+                        ? ['https://rpc.hyperliquid.xyz/evm']
+                        : [],
+                  },
+                },
+              });
+
+              const stepPublicClient = createPublicClient({
+                chain: stepChain,
+                transport: http(),
+              });
+
+              // Check current allowance
+              const currentAllowance = await stepPublicClient.readContract({
+                address: tokenAddress as `0x${string}`,
+                abi: [
+                  {
+                    name: 'allowance',
+                    type: 'function',
+                    stateMutability: 'view',
+                    inputs: [
+                      { name: 'owner', type: 'address' },
+                      { name: 'spender', type: 'address' },
+                    ],
+                    outputs: [{ name: '', type: 'uint256' }],
+                  },
+                ],
+                functionName: 'allowance',
+                args: [smartWallet.address as `0x${string}`, spenderContract],
+              });
+
+              const allowance = currentAllowance || BigInt(0);
+              const requiredAmount = inputAmountWei;
+
+              console.log(
+                `[Bridge] Step ${stepIndex + 1} allowance check:`,
+                {
+                  tokenAddress,
+                  spenderContract,
+                  currentAllowance: allowance.toString(),
+                  requiredAmount: requiredAmount.toString(),
+                  sufficient: allowance >= requiredAmount,
+                }
+              );
+
+              if (allowance < requiredAmount) {
+                console.log(
+                  `[Bridge] Step ${
+                    stepIndex + 1
+                  } - Insufficient allowance, adding approval transaction...`
+                );
+                const approvalData = encodeFunctionData({
+                  abi: [
+                    {
+                      name: 'approve',
+                      type: 'function',
+                      stateMutability: 'nonpayable',
+                      inputs: [
+                        { name: 'spender', type: 'address' },
+                        { name: 'amount', type: 'uint256' },
+                      ],
+                      outputs: [{ name: '', type: 'bool' }],
+                    },
+                  ],
+                  functionName: 'approve',
+                  args: [spenderContract, maxUint256],
+                });
+
+                stepTransactions.unshift({
+                  to: tokenAddress,
+                  data: approvalData,
+                  value: '0x0',
+                  chainId: stepChainId,
+                });
+                console.log(
+                  `[Bridge] Step ${
+                    stepIndex + 1
+                  } - Approval transaction added for token ${tokenAddress}`
+                );
+              } else {
+                console.log(
+                  `[Bridge] Step ${stepIndex + 1} - Sufficient allowance`
+                );
+              }
+            }
+          } catch (error: any) {
+            console.warn(
+              `[Bridge] Step ${
+                stepIndex + 1
+              } - Failed to check allowance:`,
+              error
+            );
+            // Continue anyway - the transaction will fail with a clear error if approval is needed
           }
         }
-        return {
-          to: t.to as `0x${string}`,
-          data: (t.data || '0x') as `0x${string}`,
-          value: valueBigInt,
-        };
-      });
 
-      const stepTxHash = await stepChainClient.sendTransaction(
-        { calls: stepCalls },
-        {
-          uiOptions: {
-            showWalletUIs: false,
-          },
+        const stepCalls = stepTransactions.map((t: any) => {
+          let valueBigInt: bigint = BigInt(0);
+          if (
+            t.value &&
+            typeof t.value === 'string' &&
+            t.value.startsWith('0x')
+          ) {
+            const hexValue = t.value.toLowerCase();
+            if (hexValue !== '0x0' && hexValue !== '0x') {
+              valueBigInt = BigInt(hexValue);
+            }
+          }
+          return {
+            to: t.to as `0x${string}`,
+            data: (t.data || '0x') as `0x${string}`,
+            value: valueBigInt,
+          };
+        });
+
+        const stepTxHash = await stepChainClient.sendTransaction(
+          { calls: stepCalls },
+          {
+            uiOptions: {
+              showWalletUIs: false,
+            },
+          }
+        );
+
+        if (stepIndex === 0) {
+          setBridgeTxHash(stepTxHash);
         }
-      );
 
-      setBridgeTxHash(stepTxHash);
-      
-      // Wait for bridge to complete
-      await new Promise((resolve) => setTimeout(resolve, 60000));
+        // Wait between steps if multiple steps
+        if (stepIndex === 0 && steps.length > 1) {
+          await new Promise((resolve) => setTimeout(resolve, 60000));
+        }
+      }
+
+      // Wait for bridge to complete (poll balance)
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      let attempts = 0;
+      const maxAttempts = 30; // 30 attempts * 3 seconds = 90 seconds max wait
+
+      while (attempts < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        await refetchUsdcBaseBalance();
+        const balanceResult = await refetchUsdcBaseBalance();
+        const currentBalance = balanceResult.data as bigint | undefined;
+
+        if (currentBalance && currentBalance > BigInt(0)) {
+          // Bridge completed
+          break;
+        }
+        attempts++;
+      }
     }
   }, [
     smartWallet?.address,
