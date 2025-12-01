@@ -57,9 +57,38 @@ export interface BackendBridgeTransaction {
   chainId?: number; // Chain ID where this transaction should be executed
 }
 
+export interface BridgeQuote {
+  fromAmount: string; // Input amount in wei
+  toAmount: string; // Output amount in wei
+  gasCosts?: Array<{
+    type: string;
+    amount: string;
+    amountUSD?: string;
+    token: {
+      address: string;
+      symbol: string;
+      decimals: number;
+    };
+  }>;
+  feeCosts?: Array<{
+    name: string;
+    description: string;
+    percentage?: string;
+    amount: string;
+    amountUSD?: string;
+    token: {
+      address: string;
+      symbol: string;
+      decimals: number;
+    };
+  }>;
+  estimatedGas?: string;
+  estimatedGasUSD?: string;
+}
+
 export interface BackendBridgeResponse {
   transactions: BackendBridgeTransaction[];
-  quote?: unknown;
+  quote?: BridgeQuote;
   routeId?: string;
   estimatedTime?: number; // Estimated bridge time in seconds
 }

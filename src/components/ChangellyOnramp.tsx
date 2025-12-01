@@ -1,12 +1,17 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useSmartWallet } from '../hooks/useSmartWallet';
 import {
   fetchChangellyOffers,
   createChangellyOrder,
+  fetchBridgeTransactions,
   ChangellyOffer,
   ChangellyPaymentMethodOffer,
 } from '../utils/backend';
 import { WertModal } from './WertModal';
+import {
+  calculateTotalOnrampFees,
+  TotalFeeBreakdown,
+} from '../utils/feeCalculator';
 
 interface ChangellyOnrampProps {
   currencyFrom?: string; // Default: "USD"
@@ -39,6 +44,12 @@ export function ChangellyOnramp({
   const [wertExternalOrderId, setWertExternalOrderId] = useState<string>('');
   const [wertChangellyOrderId, setWertChangellyOrderId] = useState<string>('');
 
+  // Fee calculation state
+  const [feeBreakdown, setFeeBreakdown] = useState<TotalFeeBreakdown | null>(
+    null
+  );
+  const [fetchingBridgeQuote, setFetchingBridgeQuote] = useState(false);
+
   const handleFetchOffers = async () => {
     if (!smartWallet?.address) {
       const err = 'Please connect your smart wallet first';
@@ -59,6 +70,7 @@ export function ChangellyOnramp({
     setError(null);
     setOffers([]);
     setSelectedOffer(null);
+    setFeeBreakdown(null);
 
     try {
       const fetchedOffers = await fetchChangellyOffers({
@@ -195,6 +207,84 @@ export function ChangellyOnramp({
       setCreatingOrder(false);
     }
   };
+
+  // Fetch bridge quote when offer is selected to calculate total fees
+  useEffect(() => {
+    const fetchBridgeQuoteForFee = async () => {
+      // Only fetch if we're bridging to HyperEVM (USDCBASE -> USDC on HyperEVM)
+      if (
+        !selectedOffer ||
+        !smartWallet?.address ||
+        currencyTo !== 'USDCBASE'
+      ) {
+        setFeeBreakdown(null);
+        return;
+      }
+
+      try {
+        setFetchingBridgeQuote(true);
+
+        // Get the amount that will be received from Changelly (in USDC on Base)
+        const usdcAmountOnBase = selectedOffer.paymentMethod.amountExpectedTo;
+
+        // Convert to wei (assuming 6 decimals for USDC)
+        const usdcDecimals = 6;
+        const amountWei = BigInt(
+          Math.floor(parseFloat(usdcAmountOnBase) * 10 ** usdcDecimals)
+        ).toString();
+
+        // Fetch bridge quote
+        const baseChainId = 8453; // Base
+        const hyperevmChainId = 999; // HyperEVM
+        const usdcBaseToken = (process.env.REACT_APP_USDC_BASE_TOKEN_ADDRESS ||
+          '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913') as `0x${string}`;
+        const usdcHyperevmToken = (process.env
+          .REACT_APP_USDC_HYPEREVM_TOKEN_ADDRESS || '') as `0x${string}`;
+
+        if (
+          !usdcHyperevmToken ||
+          usdcHyperevmToken === '0x0000000000000000000000000000000000000000'
+        ) {
+          console.warn(
+            'USDC HyperEVM token address not configured, skipping bridge fee calculation'
+          );
+          setFeeBreakdown(null);
+          return;
+        }
+
+        const bridgeResponse = await fetchBridgeTransactions({
+          fromChainId: baseChainId,
+          toChainId: hyperevmChainId,
+          fromToken: usdcBaseToken,
+          toToken: usdcHyperevmToken,
+          amountWei,
+          fromAddress: smartWallet.address,
+          slippage: Number(process.env.REACT_APP_LIFI_SLIPPAGE || '0.005'),
+        });
+
+        // Calculate total fees
+        const breakdown = calculateTotalOnrampFees(
+          selectedOffer.paymentMethod,
+          bridgeResponse.quote,
+          currencyFrom,
+          usdcDecimals,
+          selectedOffer.offer.amountFrom // Pass the input amount from parent offer
+        );
+
+        setFeeBreakdown(breakdown);
+      } catch (error) {
+        console.error(
+          'Failed to fetch bridge quote for fee calculation:',
+          error
+        );
+        setFeeBreakdown(null);
+      } finally {
+        setFetchingBridgeQuote(false);
+      }
+    };
+
+    fetchBridgeQuoteForFee();
+  }, [selectedOffer, smartWallet?.address, currencyFrom, currencyTo]);
 
   return (
     <div className="changelly-onramp">
@@ -474,6 +564,139 @@ export function ChangellyOnramp({
 
           {selectedOffer && (
             <div style={{ marginTop: '16px' }}>
+              {/* Fee Breakdown Display */}
+              {currencyTo === 'USDCBASE' && (
+                <div style={{ marginBottom: '16px' }}>
+                  {fetchingBridgeQuote ? (
+                    <div
+                      style={{
+                        padding: '12px',
+                        backgroundColor: '#f8f9fa',
+                        borderRadius: '4px',
+                        fontSize: '14px',
+                        textAlign: 'center',
+                        color: '#666',
+                      }}
+                    >
+                      Calculating total fees...
+                    </div>
+                  ) : feeBreakdown ? (
+                    <div
+                      style={{
+                        padding: '12px',
+                        backgroundColor: '#f8f9fa',
+                        borderRadius: '4px',
+                        fontSize: '14px',
+                        border: '1px solid #e0e0e0',
+                      }}
+                    >
+                      <div
+                        style={{
+                          fontWeight: 'bold',
+                          marginBottom: '8px',
+                          fontSize: '15px',
+                        }}
+                      >
+                        Total Fee Breakdown:
+                      </div>
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '6px',
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '4px',
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              fontSize: '13px',
+                            }}
+                          >
+                            <span style={{ color: '#666' }}>Onramp Fee:</span>
+                            <span style={{ fontWeight: '500' }}>
+                              {feeBreakdown.onrampFee.amount}{' '}
+                              {feeBreakdown.onrampFee.currency} (
+                              {feeBreakdown.onrampFee.percentage}%)
+                            </span>
+                          </div>
+                          {parseFloat(feeBreakdown.onrampFee.spread) > 0 && (
+                            <div
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                fontSize: '11px',
+                                paddingLeft: '12px',
+                                color: '#888',
+                              }}
+                            >
+                              <span>
+                                • Explicit Fee:{' '}
+                                {feeBreakdown.onrampFee.explicitFee}{' '}
+                                {feeBreakdown.onrampFee.currency}
+                              </span>
+                              <span>
+                                • Spread: {feeBreakdown.onrampFee.spread}{' '}
+                                {feeBreakdown.onrampFee.currency}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            fontSize: '13px',
+                          }}
+                        >
+                          <span style={{ color: '#666' }}>Bridge Fee:</span>
+                          <span style={{ fontWeight: '500' }}>
+                            {feeBreakdown.bridgeFee.amount} USDC (
+                            {feeBreakdown.bridgeFee.percentage}%)
+                          </span>
+                        </div>
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            fontWeight: 'bold',
+                            marginTop: '6px',
+                            paddingTop: '6px',
+                            borderTop: '1px solid #ddd',
+                            fontSize: '14px',
+                          }}
+                        >
+                          <span>Total Fee:</span>
+                          <span>${feeBreakdown.totalFeeUSD} USD</span>
+                        </div>
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            marginTop: '8px',
+                            fontSize: '12px',
+                            color: '#666',
+                            fontStyle: 'italic',
+                          }}
+                        >
+                          <span>You'll receive:</span>
+                          <span style={{ fontWeight: '500', color: '#28a745' }}>
+                            {feeBreakdown.outputAmount} USDC (HyperEVM)
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              )}
+
               <button
                 className="action-button"
                 onClick={handleCreateOrder}
