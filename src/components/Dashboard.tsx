@@ -4949,6 +4949,17 @@ export function Dashboard() {
           >
             Offramp
           </button>
+          <button
+            onClick={() => navigate('/estimation')}
+            className="action-button"
+            style={{
+              marginRight: '12px',
+              backgroundColor: '#f59e0b',
+              border: '1px solid #f59e0b',
+            }}
+          >
+            Cost Estimation
+          </button>
           <button onClick={logout} className="logout-button">
             Logout
           </button>

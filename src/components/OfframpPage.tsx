@@ -43,7 +43,13 @@ export function OfframpPage() {
   const [country, setCountry] = useState<string>('US');
   const [state, setState] = useState<string>('');
   const [status, setStatus] = useState<
-    'idle' | 'bridging' | 'fetching-offers' | 'selecting-offer' | 'creating-order' | 'success' | 'error'
+    | 'idle'
+    | 'bridging'
+    | 'fetching-offers'
+    | 'selecting-offer'
+    | 'creating-order'
+    | 'success'
+    | 'error'
   >('idle');
   const [error, setError] = useState<string | null>(null);
   const [bridgeTxHash, setBridgeTxHash] = useState<string | null>(null);
@@ -52,7 +58,7 @@ export function OfframpPage() {
     offer: ChangellyOffer;
     paymentMethod: ChangellyPaymentMethodOffer;
   } | null>(null);
-  
+
   // Wert modal state
   const [wertModalOpen, setWertModalOpen] = useState(false);
   const [wertRedirectUrl, setWertRedirectUrl] = useState<string>('');
@@ -152,430 +158,172 @@ export function OfframpPage() {
   });
 
   // Bridge function (simplified version)
-  const executeBridge = useCallback(async (bridgeAmount: string): Promise<void> => {
-    if (!smartWallet?.address) {
-      throw new Error('No smart wallet connected');
-    }
+  const executeBridge = useCallback(
+    async (bridgeAmount: string): Promise<void> => {
+      if (!smartWallet?.address) {
+        throw new Error('No smart wallet connected');
+      }
 
-    if (
-      !usdcHyperevmToken ||
-      usdcHyperevmToken === '0x0000000000000000000000000000000000000000'
-    ) {
-      throw new Error('USDC HyperEVM token address not configured');
-    }
+      if (
+        !usdcHyperevmToken ||
+        usdcHyperevmToken === '0x0000000000000000000000000000000000000000'
+      ) {
+        throw new Error('USDC HyperEVM token address not configured');
+      }
 
-    if (
-      !usdcBaseToken ||
-      usdcBaseToken === '0x0000000000000000000000000000000000000000'
-    ) {
-      throw new Error('USDC Base token address not configured');
-    }
+      if (
+        !usdcBaseToken ||
+        usdcBaseToken === '0x0000000000000000000000000000000000000000'
+      ) {
+        throw new Error('USDC Base token address not configured');
+      }
 
-    const bridgeAmountNum = parseFloat(bridgeAmount);
-    if (isNaN(bridgeAmountNum) || bridgeAmountNum <= 0) {
-      throw new Error('Invalid bridge amount');
-    }
+      const bridgeAmountNum = parseFloat(bridgeAmount);
+      if (isNaN(bridgeAmountNum) || bridgeAmountNum <= 0) {
+        throw new Error('Invalid bridge amount');
+      }
 
-    const usdcDecimalsValue = usdcHyperevmDecimals || 6;
-    const inputAmountWei = BigInt(
-      Math.floor(bridgeAmountNum * 10 ** usdcDecimalsValue)
-    );
-
-    if (
-      usdcHyperevmBalance !== undefined &&
-      inputAmountWei > usdcHyperevmBalance
-    ) {
-      throw new Error('Insufficient balance');
-    }
-
-    const backendUrl = process.env.REACT_APP_BACKEND_URL;
-    if (!backendUrl) {
-      throw new Error('Backend URL not configured');
-    }
-
-    const amountWei = String(inputAmountWei);
-
-    // Get bridge route
-    const backendResponse = await fetchBridgeTransactions({
-      fromChainId: hyperevmChainId,
-      toChainId: baseChainId,
-      fromToken: usdcHyperevmToken,
-      toToken: usdcBaseToken,
-      amountWei,
-      fromAddress: smartWallet.address,
-      slippage: Number(process.env.REACT_APP_LIFI_SLIPPAGE || '0.005'),
-    });
-
-    const steps = (backendResponse as any).steps || [];
-
-    if (steps.length === 0) {
-      // Flat transactions array
-      const sourceChainTransactions = backendResponse.transactions.filter(
-        (t: any) => !t.chainId || t.chainId === hyperevmChainId
+      const usdcDecimalsValue = usdcHyperevmDecimals || 6;
+      const inputAmountWei = BigInt(
+        Math.floor(bridgeAmountNum * 10 ** usdcDecimalsValue)
       );
 
-      if (sourceChainTransactions.length === 0) {
-        throw new Error('No bridge transactions found');
+      if (
+        usdcHyperevmBalance !== undefined &&
+        inputAmountWei > usdcHyperevmBalance
+      ) {
+        throw new Error('Insufficient balance');
       }
 
-      const hyperevmChainClient = await getClientForChain({
-        id: hyperevmChainId,
-      });
-      if (!hyperevmChainClient) {
-        throw new Error('Failed to get HyperEVM chain client');
+      const backendUrl = process.env.REACT_APP_BACKEND_URL;
+      if (!backendUrl) {
+        throw new Error('Backend URL not configured');
       }
 
-      // Check allowance and add approval if needed
-      const hasApprovalTx = sourceChainTransactions.some(
-        (t: any) =>
-          t.data?.startsWith('0x095ea7b3') || t.data?.startsWith('0x7af4e1e9')
-      );
+      const amountWei = String(inputAmountWei);
 
-      if (!hasApprovalTx) {
-        try {
-          const bridgeTx =
-            sourceChainTransactions.find(
-              (t: any) =>
-                !t.data?.startsWith('0x095ea7b3') &&
-                !t.data?.startsWith('0x7af4e1e9')
-            ) || sourceChainTransactions[sourceChainTransactions.length - 1];
-
-          const bridgeContract = bridgeTx.to as `0x${string}`;
-
-          const hyperevmChain = defineChain({
-            id: hyperevmChainId,
-            name: 'HyperEVM',
-            network: 'unknown',
-            nativeCurrency: {
-              decimals: 18,
-              name: 'Ethereum',
-              symbol: 'ETH',
-            },
-            rpcUrls: {
-              default: {
-                http: ['https://rpc.hyperliquid.xyz/evm'],
-              },
-              public: {
-                http: ['https://rpc.hyperliquid.xyz/evm'],
-              },
-            },
-          });
-
-          const hyperevmPublicClient = createPublicClient({
-            chain: hyperevmChain,
-            transport: http(),
-          });
-
-          const currentAllowance = await hyperevmPublicClient.readContract({
-            address: usdcHyperevmToken as `0x${string}`,
-            abi: [
-              {
-                name: 'allowance',
-                type: 'function',
-                stateMutability: 'view',
-                inputs: [
-                  { name: 'owner', type: 'address' },
-                  { name: 'spender', type: 'address' },
-                ],
-                outputs: [{ name: '', type: 'uint256' }],
-              },
-            ],
-            functionName: 'allowance',
-            args: [smartWallet.address as `0x${string}`, bridgeContract],
-          });
-
-          const allowance = currentAllowance || BigInt(0);
-
-          if (allowance < inputAmountWei) {
-            const approvalData = encodeFunctionData({
-              abi: [
-                {
-                  name: 'approve',
-                  type: 'function',
-                  stateMutability: 'nonpayable',
-                  inputs: [
-                    { name: 'spender', type: 'address' },
-                    { name: 'amount', type: 'uint256' },
-                  ],
-                  outputs: [{ name: '', type: 'bool' }],
-                },
-              ],
-              functionName: 'approve',
-              args: [bridgeContract, maxUint256],
-            });
-
-            sourceChainTransactions.unshift({
-              to: usdcHyperevmToken,
-              data: approvalData,
-              value: '0x0',
-              chainId: hyperevmChainId,
-            });
-          }
-        } catch (error: any) {
-          console.warn('[Bridge] Failed to check allowance:', error);
-        }
-      }
-
-      const calls = sourceChainTransactions.map((t: any) => {
-        let valueBigInt: bigint = BigInt(0);
-        if (
-          t.value &&
-          typeof t.value === 'string' &&
-          t.value.startsWith('0x')
-        ) {
-          const hexValue = t.value.toLowerCase();
-          if (hexValue !== '0x0' && hexValue !== '0x') {
-            valueBigInt = BigInt(hexValue);
-          }
-        }
-        return {
-          to: t.to as `0x${string}`,
-          data: (t.data || '0x') as `0x${string}`,
-          value: valueBigInt,
-        };
+      // Get bridge route
+      const backendResponse = await fetchBridgeTransactions({
+        fromChainId: hyperevmChainId,
+        toChainId: baseChainId,
+        fromToken: usdcHyperevmToken,
+        toToken: usdcBaseToken,
+        amountWei,
+        fromAddress: smartWallet.address,
+        slippage: Number(process.env.REACT_APP_LIFI_SLIPPAGE || '0.005'),
       });
 
-      const txHash = await hyperevmChainClient.sendTransaction(
-        { calls },
-        {
-          uiOptions: {
-            showWalletUIs: false,
-          },
-        }
-      );
+      const steps = (backendResponse as any).steps || [];
 
-      setBridgeTxHash(txHash);
-
-      // Wait for bridge to complete (poll balance)
-      await new Promise((resolve) => setTimeout(resolve, 2000));
-      let attempts = 0;
-      const maxAttempts = 30; // 30 attempts * 3 seconds = 90 seconds max wait
-
-      while (attempts < maxAttempts) {
-        await new Promise((resolve) => setTimeout(resolve, 3000));
-        await refetchUsdcBaseBalance();
-        const balanceResult = await refetchUsdcBaseBalance();
-        const currentBalance = balanceResult.data as bigint | undefined;
-
-        if (currentBalance && currentBalance > BigInt(0)) {
-          // Bridge completed
-          break;
-        }
-        attempts++;
-      }
-    } else {
-      // Multi-step bridge - execute all steps with proper approval handling
-      for (let stepIndex = 0; stepIndex < steps.length; stepIndex++) {
-        const step = steps[stepIndex];
-        const stepTransactions = step.transactions || [];
-        const stepChainId = step.fromChainId;
-
-        console.log(
-          `[Bridge] Executing Step ${stepIndex + 1}/${steps.length}:`,
-          {
-            stepId: step.stepId,
-            tool: step.tool,
-            fromChainId: step.fromChainId,
-            toChainId: step.toChainId,
-            transactionCount: stepTransactions.length,
-          }
+      if (steps.length === 0) {
+        // Flat transactions array
+        const sourceChainTransactions = backendResponse.transactions.filter(
+          (t: any) => !t.chainId || t.chainId === hyperevmChainId
         );
 
-        const stepChainClient = await getClientForChain({ id: stepChainId });
-        if (!stepChainClient) {
-          throw new Error(
-            `Failed to get chain client for step ${stepIndex + 1}`
-          );
+        if (sourceChainTransactions.length === 0) {
+          throw new Error('No bridge transactions found');
         }
 
-        // Check if approval is needed for this step
-        const stepHasApprovalTx = stepTransactions.some(
-          (t: any) =>
-            t.data?.startsWith('0x095ea7b3') || // approve() selector
-            t.data?.startsWith('0x7af4e1e9') // permit() selector
-        );
-
-        console.log(
-          `[Bridge] Step ${stepIndex + 1} has approval transaction:`,
-          stepHasApprovalTx
-        );
+        const hyperevmChainClient = await getClientForChain({
+          id: hyperevmChainId,
+        });
+        if (!hyperevmChainClient) {
+          throw new Error('Failed to get HyperEVM chain client');
+        }
 
         // Check allowance and add approval if needed
-        if (!stepHasApprovalTx) {
-          console.log(
-            `[Bridge] Step ${
-              stepIndex + 1
-            } - No approval transaction found, checking allowance...`
-          );
+        const hasApprovalTx = sourceChainTransactions.some(
+          (t: any) =>
+            t.data?.startsWith('0x095ea7b3') || t.data?.startsWith('0x7af4e1e9')
+        );
+
+        if (!hasApprovalTx) {
           try {
-            // Find the contract address that needs approval
-            const contractTx =
-              stepTransactions.find(
+            const bridgeTx =
+              sourceChainTransactions.find(
                 (t: any) =>
                   !t.data?.startsWith('0x095ea7b3') &&
                   !t.data?.startsWith('0x7af4e1e9')
-              ) || stepTransactions[stepTransactions.length - 1];
+              ) || sourceChainTransactions[sourceChainTransactions.length - 1];
 
-            const spenderContract = contractTx.to as `0x${string}`;
-            console.log(
-              `[Bridge] Step ${stepIndex + 1} spender contract:`,
-              spenderContract
-            );
+            const bridgeContract = bridgeTx.to as `0x${string}`;
 
-            // Determine which token needs approval based on the step
-            let tokenAddress: string;
-            if (stepIndex === 0 && stepChainId === hyperevmChainId) {
-              // Step 1: Bridge on HyperEVM - approve USDC HyperEVM token
-              tokenAddress = usdcHyperevmToken;
-              console.log(
-                `[Bridge] Step ${
-                  stepIndex + 1
-                } - Checking approval for USDC HyperEVM token`
-              );
-            } else {
-              // For other steps, use fromToken from step
-              tokenAddress = step.fromToken || '';
-              console.log(
-                `[Bridge] Step ${
-                  stepIndex + 1
-                } - Checking approval for token:`,
-                tokenAddress
-              );
-            }
-
-            if (
-              tokenAddress &&
-              tokenAddress !== '0x0000000000000000000000000000000000000000'
-            ) {
-              // Create a public client for this step's chain
-              const stepChain = defineChain({
-                id: stepChainId,
-                name:
-                  stepChainId === baseChainId
-                    ? 'Base'
-                    : stepChainId === hyperevmChainId
-                    ? 'HyperEVM'
-                    : `Chain ${stepChainId}`,
-                network: stepChainId === baseChainId ? 'base' : 'unknown',
-                nativeCurrency: {
-                  decimals: 18,
-                  name: 'Ethereum',
-                  symbol: 'ETH',
+            const hyperevmChain = defineChain({
+              id: hyperevmChainId,
+              name: 'HyperEVM',
+              network: 'unknown',
+              nativeCurrency: {
+                decimals: 18,
+                name: 'Ethereum',
+                symbol: 'ETH',
+              },
+              rpcUrls: {
+                default: {
+                  http: ['https://rpc.hyperliquid.xyz/evm'],
                 },
-                rpcUrls: {
-                  default: {
-                    http:
-                      stepChainId === baseChainId
-                        ? [
-                            'https://base-mainnet.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8',
-                          ]
-                        : stepChainId === hyperevmChainId
-                        ? ['https://rpc.hyperliquid.xyz/evm']
-                        : [],
-                  },
-                  public: {
-                    http:
-                      stepChainId === baseChainId
-                        ? [
-                            'https://base-mainnet.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8',
-                          ]
-                        : stepChainId === hyperevmChainId
-                        ? ['https://rpc.hyperliquid.xyz/evm']
-                        : [],
-                  },
+                public: {
+                  http: ['https://rpc.hyperliquid.xyz/evm'],
                 },
-              });
+              },
+            });
 
-              const stepPublicClient = createPublicClient({
-                chain: stepChain,
-                transport: http(),
-              });
+            const hyperevmPublicClient = createPublicClient({
+              chain: hyperevmChain,
+              transport: http(),
+            });
 
-              // Check current allowance
-              const currentAllowance = await stepPublicClient.readContract({
-                address: tokenAddress as `0x${string}`,
+            const currentAllowance = await hyperevmPublicClient.readContract({
+              address: usdcHyperevmToken as `0x${string}`,
+              abi: [
+                {
+                  name: 'allowance',
+                  type: 'function',
+                  stateMutability: 'view',
+                  inputs: [
+                    { name: 'owner', type: 'address' },
+                    { name: 'spender', type: 'address' },
+                  ],
+                  outputs: [{ name: '', type: 'uint256' }],
+                },
+              ],
+              functionName: 'allowance',
+              args: [smartWallet.address as `0x${string}`, bridgeContract],
+            });
+
+            const allowance = currentAllowance || BigInt(0);
+
+            if (allowance < inputAmountWei) {
+              const approvalData = encodeFunctionData({
                 abi: [
                   {
-                    name: 'allowance',
+                    name: 'approve',
                     type: 'function',
-                    stateMutability: 'view',
+                    stateMutability: 'nonpayable',
                     inputs: [
-                      { name: 'owner', type: 'address' },
                       { name: 'spender', type: 'address' },
+                      { name: 'amount', type: 'uint256' },
                     ],
-                    outputs: [{ name: '', type: 'uint256' }],
+                    outputs: [{ name: '', type: 'bool' }],
                   },
                 ],
-                functionName: 'allowance',
-                args: [smartWallet.address as `0x${string}`, spenderContract],
+                functionName: 'approve',
+                args: [bridgeContract, maxUint256],
               });
 
-              const allowance = currentAllowance || BigInt(0);
-              const requiredAmount = inputAmountWei;
-
-              console.log(
-                `[Bridge] Step ${stepIndex + 1} allowance check:`,
-                {
-                  tokenAddress,
-                  spenderContract,
-                  currentAllowance: allowance.toString(),
-                  requiredAmount: requiredAmount.toString(),
-                  sufficient: allowance >= requiredAmount,
-                }
-              );
-
-              if (allowance < requiredAmount) {
-                console.log(
-                  `[Bridge] Step ${
-                    stepIndex + 1
-                  } - Insufficient allowance, adding approval transaction...`
-                );
-                const approvalData = encodeFunctionData({
-                  abi: [
-                    {
-                      name: 'approve',
-                      type: 'function',
-                      stateMutability: 'nonpayable',
-                      inputs: [
-                        { name: 'spender', type: 'address' },
-                        { name: 'amount', type: 'uint256' },
-                      ],
-                      outputs: [{ name: '', type: 'bool' }],
-                    },
-                  ],
-                  functionName: 'approve',
-                  args: [spenderContract, maxUint256],
-                });
-
-                stepTransactions.unshift({
-                  to: tokenAddress,
-                  data: approvalData,
-                  value: '0x0',
-                  chainId: stepChainId,
-                });
-                console.log(
-                  `[Bridge] Step ${
-                    stepIndex + 1
-                  } - Approval transaction added for token ${tokenAddress}`
-                );
-              } else {
-                console.log(
-                  `[Bridge] Step ${stepIndex + 1} - Sufficient allowance`
-                );
-              }
+              sourceChainTransactions.unshift({
+                to: usdcHyperevmToken,
+                data: approvalData,
+                value: '0x0',
+                chainId: hyperevmChainId,
+              });
             }
           } catch (error: any) {
-            console.warn(
-              `[Bridge] Step ${
-                stepIndex + 1
-              } - Failed to check allowance:`,
-              error
-            );
-            // Continue anyway - the transaction will fail with a clear error if approval is needed
+            console.warn('[Bridge] Failed to check allowance:', error);
           }
         }
 
-        const stepCalls = stepTransactions.map((t: any) => {
+        const calls = sourceChainTransactions.map((t: any) => {
           let valueBigInt: bigint = BigInt(0);
           if (
             t.value &&
@@ -594,8 +342,8 @@ export function OfframpPage() {
           };
         });
 
-        const stepTxHash = await stepChainClient.sendTransaction(
-          { calls: stepCalls },
+        const txHash = await hyperevmChainClient.sendTransaction(
+          { calls },
           {
             uiOptions: {
               showWalletUIs: false,
@@ -603,45 +351,301 @@ export function OfframpPage() {
           }
         );
 
-        if (stepIndex === 0) {
-          setBridgeTxHash(stepTxHash);
+        setBridgeTxHash(txHash);
+
+        // Wait for bridge to complete (poll balance)
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        let attempts = 0;
+        const maxAttempts = 30; // 30 attempts * 3 seconds = 90 seconds max wait
+
+        while (attempts < maxAttempts) {
+          await new Promise((resolve) => setTimeout(resolve, 3000));
+          await refetchUsdcBaseBalance();
+          const balanceResult = await refetchUsdcBaseBalance();
+          const currentBalance = balanceResult.data as bigint | undefined;
+
+          if (currentBalance && currentBalance > BigInt(0)) {
+            // Bridge completed
+            break;
+          }
+          attempts++;
+        }
+      } else {
+        // Multi-step bridge - execute all steps with proper approval handling
+        for (let stepIndex = 0; stepIndex < steps.length; stepIndex++) {
+          const step = steps[stepIndex];
+          const stepTransactions = step.transactions || [];
+          const stepChainId = step.fromChainId;
+
+          console.log(
+            `[Bridge] Executing Step ${stepIndex + 1}/${steps.length}:`,
+            {
+              stepId: step.stepId,
+              tool: step.tool,
+              fromChainId: step.fromChainId,
+              toChainId: step.toChainId,
+              transactionCount: stepTransactions.length,
+            }
+          );
+
+          const stepChainClient = await getClientForChain({ id: stepChainId });
+          if (!stepChainClient) {
+            throw new Error(
+              `Failed to get chain client for step ${stepIndex + 1}`
+            );
+          }
+
+          // Check if approval is needed for this step
+          const stepHasApprovalTx = stepTransactions.some(
+            (t: any) =>
+              t.data?.startsWith('0x095ea7b3') || // approve() selector
+              t.data?.startsWith('0x7af4e1e9') // permit() selector
+          );
+
+          console.log(
+            `[Bridge] Step ${stepIndex + 1} has approval transaction:`,
+            stepHasApprovalTx
+          );
+
+          // Check allowance and add approval if needed
+          if (!stepHasApprovalTx) {
+            console.log(
+              `[Bridge] Step ${
+                stepIndex + 1
+              } - No approval transaction found, checking allowance...`
+            );
+            try {
+              // Find the contract address that needs approval
+              const contractTx =
+                stepTransactions.find(
+                  (t: any) =>
+                    !t.data?.startsWith('0x095ea7b3') &&
+                    !t.data?.startsWith('0x7af4e1e9')
+                ) || stepTransactions[stepTransactions.length - 1];
+
+              const spenderContract = contractTx.to as `0x${string}`;
+              console.log(
+                `[Bridge] Step ${stepIndex + 1} spender contract:`,
+                spenderContract
+              );
+
+              // Determine which token needs approval based on the step
+              let tokenAddress: string;
+              if (stepIndex === 0 && stepChainId === hyperevmChainId) {
+                // Step 1: Bridge on HyperEVM - approve USDC HyperEVM token
+                tokenAddress = usdcHyperevmToken;
+                console.log(
+                  `[Bridge] Step ${
+                    stepIndex + 1
+                  } - Checking approval for USDC HyperEVM token`
+                );
+              } else {
+                // For other steps, use fromToken from step
+                tokenAddress = step.fromToken || '';
+                console.log(
+                  `[Bridge] Step ${
+                    stepIndex + 1
+                  } - Checking approval for token:`,
+                  tokenAddress
+                );
+              }
+
+              if (
+                tokenAddress &&
+                tokenAddress !== '0x0000000000000000000000000000000000000000'
+              ) {
+                // Create a public client for this step's chain
+                const stepChain = defineChain({
+                  id: stepChainId,
+                  name:
+                    stepChainId === baseChainId
+                      ? 'Base'
+                      : stepChainId === hyperevmChainId
+                      ? 'HyperEVM'
+                      : `Chain ${stepChainId}`,
+                  network: stepChainId === baseChainId ? 'base' : 'unknown',
+                  nativeCurrency: {
+                    decimals: 18,
+                    name: 'Ethereum',
+                    symbol: 'ETH',
+                  },
+                  rpcUrls: {
+                    default: {
+                      http:
+                        stepChainId === baseChainId
+                          ? [
+                              'https://base-mainnet.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8',
+                            ]
+                          : stepChainId === hyperevmChainId
+                          ? ['https://rpc.hyperliquid.xyz/evm']
+                          : [],
+                    },
+                    public: {
+                      http:
+                        stepChainId === baseChainId
+                          ? [
+                              'https://base-mainnet.g.alchemy.com/v2/d2WKh7rAvrjUvaAbIP0P8',
+                            ]
+                          : stepChainId === hyperevmChainId
+                          ? ['https://rpc.hyperliquid.xyz/evm']
+                          : [],
+                    },
+                  },
+                });
+
+                const stepPublicClient = createPublicClient({
+                  chain: stepChain,
+                  transport: http(),
+                });
+
+                // Check current allowance
+                const currentAllowance = await stepPublicClient.readContract({
+                  address: tokenAddress as `0x${string}`,
+                  abi: [
+                    {
+                      name: 'allowance',
+                      type: 'function',
+                      stateMutability: 'view',
+                      inputs: [
+                        { name: 'owner', type: 'address' },
+                        { name: 'spender', type: 'address' },
+                      ],
+                      outputs: [{ name: '', type: 'uint256' }],
+                    },
+                  ],
+                  functionName: 'allowance',
+                  args: [smartWallet.address as `0x${string}`, spenderContract],
+                });
+
+                const allowance = currentAllowance || BigInt(0);
+                const requiredAmount = inputAmountWei;
+
+                console.log(`[Bridge] Step ${stepIndex + 1} allowance check:`, {
+                  tokenAddress,
+                  spenderContract,
+                  currentAllowance: allowance.toString(),
+                  requiredAmount: requiredAmount.toString(),
+                  sufficient: allowance >= requiredAmount,
+                });
+
+                if (allowance < requiredAmount) {
+                  console.log(
+                    `[Bridge] Step ${
+                      stepIndex + 1
+                    } - Insufficient allowance, adding approval transaction...`
+                  );
+                  const approvalData = encodeFunctionData({
+                    abi: [
+                      {
+                        name: 'approve',
+                        type: 'function',
+                        stateMutability: 'nonpayable',
+                        inputs: [
+                          { name: 'spender', type: 'address' },
+                          { name: 'amount', type: 'uint256' },
+                        ],
+                        outputs: [{ name: '', type: 'bool' }],
+                      },
+                    ],
+                    functionName: 'approve',
+                    args: [spenderContract, maxUint256],
+                  });
+
+                  stepTransactions.unshift({
+                    to: tokenAddress,
+                    data: approvalData,
+                    value: '0x0',
+                    chainId: stepChainId,
+                  });
+                  console.log(
+                    `[Bridge] Step ${
+                      stepIndex + 1
+                    } - Approval transaction added for token ${tokenAddress}`
+                  );
+                } else {
+                  console.log(
+                    `[Bridge] Step ${stepIndex + 1} - Sufficient allowance`
+                  );
+                }
+              }
+            } catch (error: any) {
+              console.warn(
+                `[Bridge] Step ${stepIndex + 1} - Failed to check allowance:`,
+                error
+              );
+              // Continue anyway - the transaction will fail with a clear error if approval is needed
+            }
+          }
+
+          const stepCalls = stepTransactions.map((t: any) => {
+            let valueBigInt: bigint = BigInt(0);
+            if (
+              t.value &&
+              typeof t.value === 'string' &&
+              t.value.startsWith('0x')
+            ) {
+              const hexValue = t.value.toLowerCase();
+              if (hexValue !== '0x0' && hexValue !== '0x') {
+                valueBigInt = BigInt(hexValue);
+              }
+            }
+            return {
+              to: t.to as `0x${string}`,
+              data: (t.data || '0x') as `0x${string}`,
+              value: valueBigInt,
+            };
+          });
+
+          const stepTxHash = await stepChainClient.sendTransaction(
+            { calls: stepCalls },
+            {
+              uiOptions: {
+                showWalletUIs: false,
+              },
+            }
+          );
+
+          if (stepIndex === 0) {
+            setBridgeTxHash(stepTxHash);
+          }
+
+          // Wait between steps if multiple steps
+          if (stepIndex === 0 && steps.length > 1) {
+            await new Promise((resolve) => setTimeout(resolve, 60000));
+          }
         }
 
-        // Wait between steps if multiple steps
-        if (stepIndex === 0 && steps.length > 1) {
-          await new Promise((resolve) => setTimeout(resolve, 60000));
+        // Wait for bridge to complete (poll balance)
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        let attempts = 0;
+        const maxAttempts = 30; // 30 attempts * 3 seconds = 90 seconds max wait
+
+        while (attempts < maxAttempts) {
+          await new Promise((resolve) => setTimeout(resolve, 3000));
+          await refetchUsdcBaseBalance();
+          const balanceResult = await refetchUsdcBaseBalance();
+          const currentBalance = balanceResult.data as bigint | undefined;
+
+          if (currentBalance && currentBalance > BigInt(0)) {
+            // Bridge completed
+            break;
+          }
+          attempts++;
         }
       }
-
-      // Wait for bridge to complete (poll balance)
-      await new Promise((resolve) => setTimeout(resolve, 2000));
-      let attempts = 0;
-      const maxAttempts = 30; // 30 attempts * 3 seconds = 90 seconds max wait
-
-      while (attempts < maxAttempts) {
-        await new Promise((resolve) => setTimeout(resolve, 3000));
-        await refetchUsdcBaseBalance();
-        const balanceResult = await refetchUsdcBaseBalance();
-        const currentBalance = balanceResult.data as bigint | undefined;
-
-        if (currentBalance && currentBalance > BigInt(0)) {
-          // Bridge completed
-          break;
-        }
-        attempts++;
-      }
-    }
-  }, [
-    smartWallet?.address,
-    usdcHyperevmToken,
-    usdcBaseToken,
-    usdcHyperevmBalance,
-    usdcHyperevmDecimals,
-    hyperevmChainId,
-    baseChainId,
-    getClientForChain,
-    refetchUsdcBaseBalance,
-  ]);
+    },
+    [
+      smartWallet?.address,
+      usdcHyperevmToken,
+      usdcBaseToken,
+      usdcHyperevmBalance,
+      usdcHyperevmDecimals,
+      hyperevmChainId,
+      baseChainId,
+      getClientForChain,
+      refetchUsdcBaseBalance,
+    ]
+  );
 
   // Main execute function - bridges then triggers offramp
   const executeOfframp = useCallback(async () => {
@@ -661,7 +665,9 @@ export function OfframpPage() {
     }
 
     if (country.length !== 2 || (country === 'US' && state.length !== 2)) {
-      const err = 'Please enter a valid country code' + (country === 'US' ? ' and state code' : '');
+      const err =
+        'Please enter a valid country code' +
+        (country === 'US' ? ' and state code' : '');
       setError(err);
       setStatus('error');
       return;
@@ -673,7 +679,7 @@ export function OfframpPage() {
     try {
       // Step 1: Bridge HyperEVM → Base
       await executeBridge(amount);
-      
+
       // Step 2: Fetch offramp offers
       setStatus('fetching-offers');
       const fetchedOffers = await fetchChangellyOfframpOffers({
@@ -696,12 +702,15 @@ export function OfframpPage() {
       setStatus('selecting-offer');
 
       // Auto-select first offer's first payment method
-      if (validOffers.length > 0 && validOffers[0].paymentMethodOffer.length > 0) {
+      if (
+        validOffers.length > 0 &&
+        validOffers[0].paymentMethodOffer.length > 0
+      ) {
         setSelectedOffer({
           offer: validOffers[0],
           paymentMethod: validOffers[0].paymentMethodOffer[0],
         });
-        
+
         // Automatically proceed to create order
         await createOfframpOrder({
           offer: validOffers[0],
@@ -711,102 +720,108 @@ export function OfframpPage() {
     } catch (err: any) {
       console.error('[Offramp Error]', err);
       const decodedError = decodeERC4337Error(err);
-      let errorMessage = decodedError.userFriendlyMessage || err?.message || 'Failed to process offramp';
+      let errorMessage =
+        decodedError.userFriendlyMessage ||
+        err?.message ||
+        'Failed to process offramp';
 
       if (isApprovalError(err)) {
-        errorMessage += '\n\n💡 Tip: Ensure token approval completes before bridging.';
+        errorMessage +=
+          '\n\n💡 Tip: Ensure token approval completes before bridging.';
       } else if (isPaymasterError(err)) {
-        errorMessage += '\n\n💡 Tip: Gas sponsorship failed. This may be temporary - try again.';
+        errorMessage +=
+          '\n\n💡 Tip: Gas sponsorship failed. This may be temporary - try again.';
       } else if (isRetryableBridgeError(err)) {
-        errorMessage += '\n\n💡 Tip: This error may be temporary. Please try again in a few moments.';
+        errorMessage +=
+          '\n\n💡 Tip: This error may be temporary. Please try again in a few moments.';
       }
 
       setError(errorMessage);
       setStatus('error');
     }
-  }, [
-    smartWallet?.address,
-    amount,
-    country,
-    state,
-    executeBridge,
-  ]);
+  }, [smartWallet?.address, amount, country, state, executeBridge]);
 
   // Create offramp order
-  const createOfframpOrder = useCallback(async (offerData: {
-    offer: ChangellyOffer;
-    paymentMethod: ChangellyPaymentMethodOffer;
-  }) => {
-    if (!smartWallet?.address) {
-      return;
-    }
-
-    setStatus('creating-order');
-    setError(null);
-
-    try {
-      const externalOrderId = `order_${Date.now()}_${Math.random()
-        .toString(36)
-        .substring(7)}`;
-      const externalUserId = smartWallet.address;
-
-      let baseUrl = process.env.REACT_APP_FRONTEND_URL;
-      if (!baseUrl) {
-        baseUrl = `${window.location.protocol}//${window.location.host}`;
-      }
-      baseUrl = baseUrl.replace(/\/+$/, '');
-      if (!baseUrl.match(/^https?:\/\//)) {
-        baseUrl = `${window.location.protocol}//${baseUrl.replace(/^\/\//, '')}`;
-      }
-
-      const returnSuccessUrl = `${baseUrl}/offramp-success?provider=${encodeURIComponent(
-        offerData.offer.providerCode
-      )}&externalOrderId=${encodeURIComponent(externalOrderId)}`;
-      const returnFailedUrl = `${baseUrl}/offramp-failed?provider=${encodeURIComponent(
-        offerData.offer.providerCode
-      )}&externalOrderId=${encodeURIComponent(externalOrderId)}`;
-
-      const backendUrl = process.env.REACT_APP_BACKEND_URL;
-      const callbackUrl = backendUrl
-        ? `${backendUrl}/api/changelly/offramp/webhook`
-        : undefined;
-
-      const order = await createChangellyOfframpOrder({
-        externalOrderId,
-        externalUserId,
-        providerCode: offerData.offer.providerCode,
-        currencyFrom: 'USDCBASE',
-        currencyTo: 'USD',
-        amountFrom: amount,
-        country,
-        ...(country === 'US' && state ? { state } : {}),
-        walletAddress: smartWallet.address,
-        refundAddress: smartWallet.address, // Refund to same wallet address
-        paymentMethod: offerData.paymentMethod.method,
-        returnSuccessUrl,
-        returnFailedUrl,
-        ...(callbackUrl ? { callbackUrl } : {}),
-      });
-
-      // For Wert: Open in popup modal
-      if (offerData.offer.providerCode.toLowerCase() === 'wert') {
-        setWertRedirectUrl(order.redirectUrl);
-        setWertExternalOrderId(externalOrderId);
-        setWertChangellyOrderId(order.orderId);
-        setWertModalOpen(true);
-        setStatus('success');
+  const createOfframpOrder = useCallback(
+    async (offerData: {
+      offer: ChangellyOffer;
+      paymentMethod: ChangellyPaymentMethodOffer;
+    }) => {
+      if (!smartWallet?.address) {
         return;
       }
 
-      // For other providers: Redirect
-      window.location.href = order.redirectUrl;
-      setStatus('success');
-    } catch (err: any) {
-      let errorMessage = err?.message || 'Failed to create order';
-      setError(errorMessage);
-      setStatus('error');
-    }
-  }, [smartWallet?.address, amount, country, state]);
+      setStatus('creating-order');
+      setError(null);
+
+      try {
+        const externalOrderId = `order_${Date.now()}_${Math.random()
+          .toString(36)
+          .substring(7)}`;
+        const externalUserId = smartWallet.address;
+
+        let baseUrl = process.env.REACT_APP_FRONTEND_URL;
+        if (!baseUrl) {
+          baseUrl = `${window.location.protocol}//${window.location.host}`;
+        }
+        baseUrl = baseUrl.replace(/\/+$/, '');
+        if (!baseUrl.match(/^https?:\/\//)) {
+          baseUrl = `${window.location.protocol}//${baseUrl.replace(
+            /^\/\//,
+            ''
+          )}`;
+        }
+
+        const returnSuccessUrl = `${baseUrl}/offramp-success?provider=${encodeURIComponent(
+          offerData.offer.providerCode
+        )}&externalOrderId=${encodeURIComponent(externalOrderId)}`;
+        const returnFailedUrl = `${baseUrl}/offramp-failed?provider=${encodeURIComponent(
+          offerData.offer.providerCode
+        )}&externalOrderId=${encodeURIComponent(externalOrderId)}`;
+
+        const backendUrl = process.env.REACT_APP_BACKEND_URL;
+        const callbackUrl = backendUrl
+          ? `${backendUrl}/api/changelly/offramp/webhook`
+          : undefined;
+
+        const order = await createChangellyOfframpOrder({
+          externalOrderId,
+          externalUserId,
+          providerCode: offerData.offer.providerCode,
+          currencyFrom: 'USDCBASE',
+          currencyTo: 'USD',
+          amountFrom: amount,
+          country,
+          ...(country === 'US' && state ? { state } : {}),
+          walletAddress: smartWallet.address,
+          refundAddress: smartWallet.address, // Refund to same wallet address
+          paymentMethod: offerData.paymentMethod.method,
+          returnSuccessUrl,
+          returnFailedUrl,
+          ...(callbackUrl ? { callbackUrl } : {}),
+        });
+
+        // For Wert: Open in popup modal
+        if (offerData.offer.providerCode.toLowerCase() === 'wert') {
+          setWertRedirectUrl(order.redirectUrl);
+          setWertExternalOrderId(externalOrderId);
+          setWertChangellyOrderId(order.orderId);
+          setWertModalOpen(true);
+          setStatus('success');
+          return;
+        }
+
+        // For other providers: Redirect
+        window.location.href = order.redirectUrl;
+        setStatus('success');
+      } catch (err: any) {
+        let errorMessage = err?.message || 'Failed to create order';
+        setError(errorMessage);
+        setStatus('error');
+      }
+    },
+    [smartWallet?.address, amount, country, state]
+  );
 
   return (
     <div style={{ position: 'relative', width: '100%' }}>
@@ -903,7 +918,8 @@ export function OfframpPage() {
             }}
           >
             <strong>Single-Step Flow:</strong> This will automatically bridge
-            your USDC from HyperEVM to Base, then sell it for fiat via Changelly.
+            your USDC from HyperEVM to Base, then sell it for fiat via
+            Changelly.
           </div>
 
           {(!usdcHyperevmToken ||
@@ -1122,7 +1138,10 @@ export function OfframpPage() {
 
           {status === 'bridging' && (
             <div style={{ marginTop: '16px', textAlign: 'center' }}>
-              <div className="loading-spinner" style={{ margin: '20px auto' }}></div>
+              <div
+                className="loading-spinner"
+                style={{ margin: '20px auto' }}
+              ></div>
               <p>Bridging USDC from HyperEVM to Base...</p>
               {bridgeTxHash && (
                 <div style={{ marginTop: '8px', fontSize: '12px' }}>
@@ -1141,14 +1160,20 @@ export function OfframpPage() {
 
           {status === 'fetching-offers' && (
             <div style={{ marginTop: '16px', textAlign: 'center' }}>
-              <div className="loading-spinner" style={{ margin: '20px auto' }}></div>
+              <div
+                className="loading-spinner"
+                style={{ margin: '20px auto' }}
+              ></div>
               <p>Fetching offramp offers...</p>
             </div>
           )}
 
           {status === 'creating-order' && (
             <div style={{ marginTop: '16px', textAlign: 'center' }}>
-              <div className="loading-spinner" style={{ margin: '20px auto' }}></div>
+              <div
+                className="loading-spinner"
+                style={{ margin: '20px auto' }}
+              ></div>
               <p>Creating offramp order...</p>
             </div>
           )}
@@ -1205,11 +1230,14 @@ export function OfframpPage() {
               borderRadius: '4px',
             }}
           >
-            <strong>Fallback Option:</strong> If the single-step flow fails or you
-            already have USDC on Base, use this option to directly sell your Base
-            USDC balance for fiat without bridging.
+            <strong>Fallback Option:</strong> If the single-step flow fails or
+            you already have USDC on Base, use this option to directly sell your
+            Base USDC balance for fiat without bridging.
           </div>
-          <div className="smart-wallet-balance" style={{ marginBottom: '16px' }}>
+          <div
+            className="smart-wallet-balance"
+            style={{ marginBottom: '16px' }}
+          >
             <div className="balance-item">
               <span className="label">USDC Balance (Base):</span>
               <span className="value">

@@ -4,6 +4,7 @@ import { Dashboard } from './Dashboard';
 import { OnrampSuccess } from './OnrampSuccess';
 import { OnrampPage } from './OnrampPage';
 import { OfframpPage } from './OfframpPage';
+import { EstimationPage } from './EstimationPage';
 
 export function AuthApp() {
   const { ready, authenticated, login } = usePrivy();
@@ -41,6 +42,7 @@ export function AuthApp() {
       <Route path="/" element={<Dashboard />} />
       <Route path="/onramp" element={<OnrampPage />} />
       <Route path="/offramp" element={<OfframpPage />} />
+      <Route path="/estimation" element={<EstimationPage />} />
       <Route path="/success" element={<OnrampSuccess />} />
       <Route path="/failed" element={<Navigate to="/" replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
